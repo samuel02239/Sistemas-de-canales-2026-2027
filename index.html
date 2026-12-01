@@ -119,6 +119,8 @@
             <div><dt>Longitud de la red</dt><dd id="stat-km">—</dd></div>
             <div><dt>Box culverts</dt><dd id="stat-bc">—</dd></div>
             <div><dt>Con trazado</dt><dd id="stat-lineas">—</dd></div>
+            <div><dt>Beneficiarios</dt><dd id="stat-ben">—</dd></div>
+            <div><dt>En estado crítico</dt><dd id="stat-crit">—</dd></div>
           </dl>
         </section>
 
@@ -149,6 +151,13 @@
               <svg class="ico layer__eye"><use href="#i-eye"/></svg>
               <svg class="ico layer__eye-off"><use href="#i-eye-off"/></svg>
             </button>
+            <button class="layer layer--sub" id="toggle-flujo" type="button" aria-pressed="true" title="Mostrar u ocultar la animación del sentido de la corriente">
+              <span class="sym sym--flow"><i></i></span>
+              <span class="layer__name">Sentido de la corriente</span>
+              <span class="layer__count"></span>
+              <svg class="ico layer__eye"><use href="#i-eye"/></svg>
+              <svg class="ico layer__eye-off"><use href="#i-eye-off"/></svg>
+            </button>
           </div>
         </section>
 
@@ -157,16 +166,18 @@
             <h2 class="side__title">Estado</h2>
             <span class="side__hint">clic para filtrar</span>
           </div>
+          <div class="statebar" id="statebar" aria-hidden="true"></div>
           <ul class="legend" id="legend"></ul>
         </section>
 
         <section class="side__sec">
           <h2 class="side__title">Mapa base</h2>
           <div class="basemaps" id="basemaps" role="radiogroup" aria-label="Mapa base">
-            <button type="button" data-base="gris" role="radio">Gris</button>
-            <button type="button" data-base="calles" role="radio">Calles</button>
-            <button type="button" data-base="satelite" role="radio">Satélite</button>
-            <button type="button" data-base="topo" role="radio">Relieve</button>
+            <button type="button" data-base="gris" role="radio"><span class="bm bm--gris"></span>Gris</button>
+            <button type="button" data-base="oscuro" role="radio"><span class="bm bm--oscuro"></span>Oscuro</button>
+            <button type="button" data-base="calles" role="radio"><span class="bm bm--calles"></span>Calles</button>
+            <button type="button" data-base="satelite" role="radio"><span class="bm bm--satelite"></span>Satélite</button>
+            <button type="button" data-base="topo" role="radio"><span class="bm bm--topo"></span>Relieve</button>
           </div>
         </section>
       </div>
@@ -219,8 +230,13 @@
         <h2 class="panel__name" id="p-name">—</h2>
         <div class="panel__tags">
           <span class="pill" id="p-estado-pill"><span class="estado-dot" id="p-estado-dot"></span><span id="p-estado-label">—</span></span>
-          <span class="tag" id="p-etapa-badge">—</span>
+          <span class="tag" id="p-riesgo-tag">—</span>
         </div>
+        <ol class="stepper" id="p-etapa" aria-label="Etapa del proyecto">
+          <li data-etapa="Diagnóstico"><span>Diagnóstico</span></li>
+          <li data-etapa="Factibilidad"><span>Factibilidad</span></li>
+          <li data-etapa="Diseño de detalle"><span>Diseño de detalle</span></li>
+        </ol>
         <button class="panel__close" id="panel-close" title="Cerrar ficha" aria-label="Cerrar ficha"><svg class="ico"><use href="#i-x"/></svg></button>
       </div>
 
@@ -247,7 +263,8 @@
         </section>
 
         <section class="psec" id="p-trazado-section">
-          <h3 class="psec__title">Trazado</h3>
+          <h3 class="psec__title">Trazado y sentido del flujo</h3>
+          <div class="schem" id="p-schem"></div>
           <div class="psec__row">
             <span class="muted" id="p-trazado-info">Sin trazado registrado</span>
             <button class="link-btn link-btn--danger admin-only" id="p-btn-delete-trazado" hidden>Borrar trazado</button>

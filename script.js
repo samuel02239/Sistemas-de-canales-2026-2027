@@ -59,6 +59,14 @@ const BASEMAPS = {
       maxNativeZoom: 16, maxZoom: 19
     })
   ]),
+  oscuro: () => L.layerGroup([
+    L.tileLayer(`${ESRI}/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`, {
+      attribution: 'Mapa base &copy; Esri, HERE, Garmin, &copy; OpenStreetMap', maxNativeZoom: 16, maxZoom: 19
+    }),
+    L.tileLayer(`${ESRI}/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, {
+      maxNativeZoom: 16, maxZoom: 19
+    })
+  ]),
   calles: () => L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     maxZoom: 19
@@ -82,7 +90,10 @@ let boxculverts = [];
 let filteredCanales = [];
 let filteredBoxculverts = [];
 
-let map, linesLayer, canalLayer, bcLayer, baseLayer = null;
+let map, linesLayer, flowLayer, arrowLayer, selLayer, canalLayer, bcLayer, baseLayer = null;
+let currentBase = 'gris';
+const DARK_BASES = ['oscuro', 'satelite'];
+const ARROW_MIN_ZOOM = 15;
 const markerIndex = new Map();          // "tipo:id" → marker
 
 let active = null;                      // { type, entity }
@@ -90,7 +101,7 @@ let editing = { id: null, type: 'canal' };
 let isAdmin = false;
 
 const filters = { localidad: '', estado: '', query: '' };
-const visible = { puntos: true, lineas: true, boxculverts: true };
+const visible = { puntos: true, lineas: true, boxculverts: true, flujo: true };
 
 let pickType = null;                    // tipo que se está ubicando en el mapa
 const draw = { on: false, canal: null, points: [], line: null, vertices: [] };
@@ -303,11 +314,16 @@ function initMap() {
   L.control.scale({ position: 'bottomleft', imperial: false, maxWidth: 140 }).addTo(map);
   map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
 
+  // El orden de creación define qué se dibuja encima.
+  selLayer   = L.layerGroup().addTo(map);
   linesLayer = L.layerGroup().addTo(map);
+  flowLayer  = L.layerGroup().addTo(map);
+  arrowLayer = L.layerGroup();
   canalLayer = L.layerGroup().addTo(map);
   bcLayer    = L.layerGroup().addTo(map);
 
   setBasemap(store.get('basemap', 'gris'));
+  map.on('zoomend', applyLayerVisibility);
 
   map.on('click', (e) => {
     if (draw.on)  { addDrawPoint(e.latlng); return; }
@@ -333,11 +349,19 @@ function setBasemap(key) {
     b.setAttribute('aria-checked', String(b.dataset.base === key));
   });
   store.set('basemap', key);
+  const changedTone = DARK_BASES.includes(key) !== DARK_BASES.includes(currentBase);
+  currentBase = key;
+  document.body.classList.toggle('base-dark', DARK_BASES.includes(key));
+  if (changedTone) render();   // el borde de los trazos cambia según el fondo
 }
+
+const isDarkBase = () => DARK_BASES.includes(currentBase);
 
 /* ── Render ───────────────────────────────────────────────── */
 function render() {
   linesLayer.clearLayers();
+  flowLayer.clearLayers();
+  arrowLayer.clearLayers();
   canalLayer.clearLayers();
   bcLayer.clearLayers();
   markerIndex.clear();
@@ -358,24 +382,69 @@ function render() {
   applyLayerVisibility();
   updateCounts();
   renderLegend();
+  updateSelectionLayer();
 }
 
 function tooltipHtml(type, e) {
   return `<strong>${escapeHtml(e.nombre)}</strong><span>${TYPE[type].label} ${escapeHtml(e.id)} · ${escapeHtml(e.estado || '—')}</span>`;
 }
 
+function lineTooltipHtml(c) {
+  const ini = c.inicio && c.inicio !== '—' ? c.inicio : 'Inicio';
+  const fin = c.final && c.final !== '—' ? c.final : 'Descarga';
+  return `${tooltipHtml('canal', c)}<span class="map-tip__flow">${escapeHtml(ini)} <b>→</b> ${escapeHtml(fin)}</span>`;
+}
+
+/** Puntos a lo largo de la línea a fracciones dadas de su longitud, con el ángulo del tramo. */
+function pointsAlong(latlngs, fractions) {
+  const pts = latlngs.map(p => map.project(L.latLng(p), 18));
+  const seg = [];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) { const d = pts[i].distanceTo(pts[i - 1]); seg.push(d); total += d; }
+  if (!total) return [];
+  return fractions.map(f => {
+    let target = total * f, i = 0;
+    while (i < seg.length - 1 && target > seg[i]) { target -= seg[i]; i++; }
+    const a = pts[i], b = pts[i + 1], k = seg[i] ? target / seg[i] : 0;
+    const p = L.point(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k);
+    return { latlng: map.unproject(p, 18), angle: Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI };
+  });
+}
+
 function drawCanalLine(canal) {
   const color = entityColor(canal);
+  const dark = isDarkBase();
   const casing = L.polyline(canal.trazado, {
-    color: '#ffffff', weight: 8, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false
+    color: dark ? '#0b1522' : '#ffffff', weight: 9, opacity: dark ? 0.75 : 0.95,
+    lineCap: 'round', lineJoin: 'round', interactive: false
   });
   const line = L.polyline(canal.trazado, {
-    color, weight: 4, opacity: 0.95, lineCap: 'round', lineJoin: 'round'
+    color, weight: 5, opacity: 0.95, lineCap: 'round', lineJoin: 'round'
   });
 
-  line.bindTooltip(tooltipHtml('canal', canal), { className: 'map-tip', direction: 'top', sticky: true });
-  line.on('mouseover', () => line.setStyle({ weight: 6 }));
-  line.on('mouseout',  () => line.setStyle({ weight: 4 }));
+  // Pulsos que avanzan del primer vértice (inicio) al último (descarga).
+  L.polyline(canal.trazado, {
+    color: dark ? '#e9f3ff' : '#ffffff', weight: 3, opacity: 1, dashArray: '1 13',
+    lineCap: 'round', interactive: false, className: 'flow-line'
+  }).addTo(flowLayer);
+
+  // Flechas de dirección (visibles al acercarse)
+  const meters = canal.trazado.reduce((s, p, i, a) => i ? s + L.latLng(a[i - 1]).distanceTo(L.latLng(p)) : 0, 0);
+  const n = Math.max(1, Math.min(6, Math.floor(meters / 220)));
+  pointsAlong(canal.trazado, Array.from({ length: n }, (_, i) => (i + 0.5) / n)).forEach(({ latlng, angle }) => {
+    L.marker(latlng, {
+      interactive: false, keyboard: false,
+      icon: L.divIcon({
+        className: '',
+        html: `<div class="flow-arrow" style="--c:${escapeHtml(color)};transform:rotate(${angle.toFixed(1)}deg)"><svg viewBox="0 0 12 12"><path d="M3 2l6 4-6 4"/></svg></div>`,
+        iconSize: [16, 16], iconAnchor: [8, 8]
+      })
+    }).addTo(arrowLayer);
+  });
+
+  line.bindTooltip(lineTooltipHtml(canal), { className: 'map-tip', direction: 'top', sticky: true });
+  line.on('mouseover', () => line.setStyle({ weight: 7 }));
+  line.on('mouseout',  () => line.setStyle({ weight: 5 }));
   line.on('click', (e) => {
     L.DomEvent.stop(e);
     if (draw.on || pickType) return;
@@ -438,16 +507,26 @@ function refreshActiveMarker() {
 
 /* ── Capas ────────────────────────────────────────────────── */
 function applyLayerVisibility() {
-  [[visible.puntos, canalLayer], [visible.lineas, linesLayer], [visible.boxculverts, bcLayer]].forEach(([on, layer]) => {
+  const lineAdded = visible.lineas && !map.hasLayer(linesLayer);
+  const showFlow = visible.lineas && visible.flujo;
+  const showArrows = showFlow && map.getZoom() >= ARROW_MIN_ZOOM;
+  [[visible.puntos, canalLayer], [visible.lineas, linesLayer], [visible.boxculverts, bcLayer], [showArrows, arrowLayer]].forEach(([on, layer]) => {
     if (on && !map.hasLayer(layer)) map.addLayer(layer);
     if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   });
+  // Los pulsos deben quedar encima de los trazos: si los trazos se volvieron a agregar, se reubican.
+  if (map.hasLayer(flowLayer) && (lineAdded || !showFlow)) map.removeLayer(flowLayer);
+  if (showFlow && !map.hasLayer(flowLayer)) map.addLayer(flowLayer);
+
   $('toggle-puntos').setAttribute('aria-pressed', String(visible.puntos));
   $('toggle-lineas').setAttribute('aria-pressed', String(visible.lineas));
   $('toggle-boxculverts').setAttribute('aria-pressed', String(visible.boxculverts));
+  $('toggle-flujo').setAttribute('aria-pressed', String(visible.flujo));
+  $('toggle-flujo').disabled = !visible.lineas;
   const anyOn = visible.puntos || visible.lineas || visible.boxculverts;
   $('toggle-all').textContent = anyOn ? 'Ocultar todo' : 'Mostrar todo';
   refreshActiveMarker();
+  updateSelectionLayer();
 }
 
 function initSide() {
@@ -461,6 +540,11 @@ function initSide() {
   bind('toggle-puntos', 'puntos', 'Puntos de canales');
   bind('toggle-lineas', 'lineas', 'Trazados');
   bind('toggle-boxculverts', 'boxculverts', 'Box culverts');
+  $('toggle-flujo').addEventListener('click', () => {
+    visible.flujo = !visible.flujo;
+    applyLayerVisibility();
+    showToast(`Sentido de la corriente: ${visible.flujo ? 'visible' : 'oculto'}`);
+  });
 
   $('toggle-all').addEventListener('click', () => {
     const anyOn = visible.puntos || visible.lineas || visible.boxculverts;
@@ -500,19 +584,28 @@ function updateCounts() {
     return Number.isFinite(m) ? sum + m : sum;
   }, 0);
   $('stat-km').textContent = `${(totalM / 1000).toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
+
+  const all = [...canales, ...boxculverts];
+  $('stat-ben').textContent  = all.reduce((s, e) => s + toInt(e.beneficiarios), 0).toLocaleString('es-CO');
+  $('stat-crit').textContent = all.filter(e => e.estado === 'Crítico').length.toLocaleString('es-CO');
 }
 
 function renderLegend() {
   const list = $('legend');
   // Conteo con todos los filtros excepto el de estado, para que el número sirva al filtrar.
   const pool = [...canales.filter(matchesBase), ...boxculverts.filter(matchesBase)];
+  const total = pool.length || 1;
+  $('statebar').innerHTML = ESTADOS.map(e => {
+    const n = pool.filter(x => x.estado === e.key).length;
+    return n ? `<span style="flex:${n};background:${e.color}" title="${e.key}: ${n} (${Math.round(n * 100 / total)} %)"></span>` : '';
+  }).join('');
   list.innerHTML = ESTADOS.map(e => {
     const n = pool.filter(x => x.estado === e.key).length;
     const cls = filters.estado === e.key ? ' is-active' : (filters.estado ? ' is-dim' : '');
     return `<li><button type="button" class="legend__item${cls}" data-estado="${e.key}" aria-pressed="${filters.estado === e.key}">
       <span class="legend__swatch" style="background:${e.color}"></span>
       <span>${e.key}</span>
-      <span class="legend__count">${n}</span>
+      <span class="legend__count">${n}<small>${Math.round(n * 100 / total)} %</small></span>
     </button></li>`;
   }).join('');
   list.querySelectorAll('.legend__item').forEach(btn => {
@@ -657,9 +750,35 @@ function renderSearchResults() {
 }
 
 /* ── Selección y ficha ────────────────────────────────────── */
+/** Resalta el trazo seleccionado y marca su inicio y su descarga. */
+function updateSelectionLayer() {
+  selLayer.clearLayers();
+  if (!active || active.type !== 'canal' || !hasTrazado(active.entity) || !visible.lineas) return;
+  const c = active.entity;
+  L.polyline(c.trazado, {
+    color: isDarkBase() ? '#ffffff' : '#13263d', weight: 14, opacity: isDarkBase() ? 0.28 : 0.22,
+    lineCap: 'round', lineJoin: 'round', interactive: false
+  }).addTo(selLayer);
+
+  const ends = [
+    { p: c.trazado[0], cls: 'start', label: 'Inicio', txt: c.inicio },
+    { p: c.trazado[c.trazado.length - 1], cls: 'end', label: 'Descarga', txt: c.final }
+  ];
+  ends.forEach(({ p, cls, label, txt }) => {
+    const m = L.marker(p, {
+      interactive: false, keyboard: false, zIndexOffset: 500,
+      icon: L.divIcon({ className: '', html: `<div class="flow-end flow-end--${cls}"></div>`, iconSize: [14, 14], iconAnchor: [7, 7] })
+    });
+    const detail = txt && txt !== '—' ? `<span>${escapeHtml(txt)}</span>` : '';
+    m.bindTooltip(`<b>${label}</b>${detail}`, { permanent: true, direction: 'right', offset: [8, 0], className: `end-tip end-tip--${cls}` });
+    m.addTo(selLayer);
+  });
+}
+
 function selectEntity(type, entity, pan = true) {
   active = { type, entity };
   refreshActiveMarker();
+  updateSelectionLayer();
   populatePanel(type, entity);
   openPanel();
   if (pan) panToVisible([entity.lat, entity.lng]);
@@ -678,6 +797,7 @@ function panToVisible(latlng) {
 function clearSelection() {
   active = null;
   refreshActiveMarker();
+  if (selLayer) selLayer.clearLayers();
   closePanel();
 }
 
@@ -707,7 +827,18 @@ function populatePanel(type, e) {
   $('p-estado-pill').className = `pill ${est ? est.cls : ''}`;
   $('p-estado-dot').className  = `estado-dot ${est ? est.cls : ''}`;
   $('p-estado-label').textContent = e.estado || 'Sin estado';
-  $('p-etapa-badge').textContent  = e.etapa || 'Diagnóstico';
+  $('panel').style.setProperty('--st', getEstadoColor(e.estado));
+
+  const riesgo = e.riesgo && e.riesgo !== '—' ? e.riesgo : '';
+  const tag = $('p-riesgo-tag');
+  tag.textContent = riesgo ? `Riesgo ${riesgo.toLowerCase()}` : 'Riesgo sin evaluar';
+  tag.className = `tag ${riesgo ? 'tag--riesgo-' + normalize(riesgo) : ''}`;
+
+  const etapaIdx = Math.max(0, ['Diagnóstico', 'Factibilidad', 'Diseño de detalle'].indexOf(e.etapa || 'Diagnóstico'));
+  $('p-etapa').querySelectorAll('li').forEach((li, i) => {
+    li.classList.toggle('is-done', i < etapaIdx);
+    li.classList.toggle('is-current', i === etapaIdx);
+  });
 
   const loc = e.localidad ? `${e.localidad} · ${e.localidadNombre || LOCALIDAD_NAMES[e.localidad] || ''}` : '—';
   $('p-localidad').textContent     = loc;
@@ -727,6 +858,8 @@ function populatePanel(type, e) {
   const line = hasTrazado(e);
   $('p-trazado-info').textContent = line ? `${e.trazado.length} vértices · ${lineLengthText(e.trazado)}` : 'Sin trazado registrado';
   $('p-btn-delete-trazado').hidden = !line;
+  $('p-schem').innerHTML = line ? schematicSvg(e) : '';
+  $('p-schem').hidden = !line;
 
   renderDocs(e);
   renderPhotos(e);
@@ -740,6 +873,37 @@ function populatePanel(type, e) {
   $('p-color-input').value = entityColor(e);
 
   $('panel').querySelector('.panel__body').scrollTop = 0;
+}
+
+/** Dibujo esquemático del trazado (forma real, escalada) con el sentido del flujo. */
+function schematicSvg(c) {
+  const W = 320, H = 96, PAD = 14;
+  const pts = c.trazado.map(p => map.project(L.latLng(p), 18));
+  const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const s = Math.min((W - 2 * PAD) / Math.max(maxX - minX, 1), (H - 2 * PAD) / Math.max(maxY - minY, 1));
+  const ox = (W - (maxX - minX) * s) / 2, oy = (H - (maxY - minY) * s) / 2;
+  const xy = pts.map(p => [ox + (p.x - minX) * s, oy + (p.y - minY) * s]);
+  const d = xy.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
+  const color = escapeHtml(entityColor(c));
+  const [sx, sy] = xy[0], [ex, ey] = xy[xy.length - 1];
+  const [px, py] = xy[xy.length - 2];
+  const ang = Math.atan2(ey - py, ex - px) * 180 / Math.PI;
+  const ini = c.inicio && c.inicio !== '—' ? c.inicio : 'Inicio';
+  const fin = c.final && c.final !== '—' ? c.final : 'Descarga';
+  return `
+    <svg viewBox="0 0 ${W} ${H}" class="schem__svg" role="img" aria-label="Trazado de ${escapeHtml(ini)} a ${escapeHtml(fin)}">
+      <path d="${d}" class="schem__casing"/>
+      <path d="${d}" class="schem__line" style="stroke:${color}"/>
+      <path d="${d}" class="schem__flow flow-line"/>
+      <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="5" class="schem__start" style="stroke:${color}"/>
+      <path d="M-6 -5 L4 0 L-6 5 Z" class="schem__end" style="fill:${color}" transform="translate(${ex.toFixed(1)} ${ey.toFixed(1)}) rotate(${ang.toFixed(1)})"/>
+    </svg>
+    <div class="schem__legend">
+      <span><i class="schem__dot"></i>${escapeHtml(ini)}</span>
+      <span class="schem__arrow">→</span>
+      <span><i class="schem__tri" style="border-left-color:${color}"></i>${escapeHtml(fin)}</span>
+    </div>`;
 }
 
 function lineLengthText(points) {
