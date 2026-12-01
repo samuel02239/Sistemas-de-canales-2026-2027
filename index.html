@@ -2,629 +2,474 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#04080f" />
-  <title>Visor SIG — Canales Pluviales · Cartagena de Indias</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#13263d" />
+  <meta name="description" content="Visor geográfico de la red de canales pluviales y box culverts de Cartagena de Indias." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2313263d'/%3E%3Cpath d='M5 9l6 14h10l6-14' fill='none' stroke='%23e3b23c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M10 17c2-1.3 4-1.3 6 0s4 1.3 6 0' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <title>Canales Pluviales · Visor geográfico · Cartagena de Indias</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
-  <link rel="stylesheet" href="search-dashboard.css" />
 </head>
-<body class="fx-booting map-dark">
+<body class="is-loading readonly">
 
-  <!-- ═══ SPLASH / INTRO ═══ -->
-  <div class="fx-splash" id="fx-splash" aria-hidden="true">
-    <canvas class="fx-splash__canvas" id="fx-splash-canvas"></canvas>
-    <div class="fx-splash__grid"></div>
-    <div class="fx-splash__core">
-      <div class="fx-splash__logo">
-        <svg viewBox="0 0 64 64" fill="none">
-          <circle class="ring ring--1" cx="32" cy="32" r="29" />
-          <circle class="ring ring--2" cx="32" cy="32" r="22" />
-          <path class="wave wave--1" d="M14 38c4-4 7-6 12-6s8 3 12 3 8-3 12-3" />
-          <path class="wave wave--2" d="M14 30c4-4 7-6 12-6s8 3 12 3 8-3 12-3" />
-          <path class="wave wave--3" d="M14 22c4-4 7-6 12-6s8 3 12 3 8-3 12-3" />
-        </svg>
-      </div>
-      <div class="fx-splash__eyebrow">Sistema de Información Geográfica</div>
-      <h1 class="fx-splash__title">Red de Canales <span>Pluviales</span></h1>
-      <div class="fx-splash__sub">Cartagena de Indias · Distrito Turístico y Cultural</div>
-      <div class="fx-splash__bar"><span></span></div>
-      <div class="fx-splash__status" id="fx-splash-status">Conectando con Firebase Realtime Database…</div>
+  <!-- Iconos reutilizables -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.6 5.1A9.9 9.9 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-path" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h6a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3Z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h14v12l-4 4H5Z"/><path d="M15 20v-4h4M9 9h6M9 13h4"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+    <symbol id="i-arrow-l" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-arrow-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
+  </svg>
+
+  <!-- Carga inicial -->
+  <div class="loader" id="loader" role="status" aria-live="polite">
+    <div class="loader__box">
+      <svg class="brand-mark brand-mark--lg" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 8l6.5 16h11L28 8"/><path d="M9.5 17.5c2.2-1.4 4.3-1.4 6.5 0s4.3 1.4 6.5 0"/></svg>
+      <div class="loader__title">Red de canales pluviales</div>
+      <div class="loader__text" id="loader-text">Cargando información…</div>
+      <div class="loader__bar"><span></span></div>
     </div>
   </div>
 
-  <!-- ═══ TOPBAR ═══ -->
+  <!-- Barra superior -->
   <header class="topbar">
-    <div class="topbar__brand">
-      <div class="topbar__logo">
-        <svg class="topbar__icon" viewBox="0 0 24 24" fill="none">
-          <path d="M3 17c3-3 5-5 9-5s6 2 9-1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          <path d="M3 12c3-3 5-5 9-5s6 2 9-1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          <path d="M3 7c3-3 5-5 9-5s6 2 9-1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-      </div>
-      <div class="topbar__brand-text">
-        <span class="topbar__title">Canales Pluviales</span>
-        <span class="topbar__sub">Cartagena de Indias · SIG</span>
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 8l6.5 16h11L28 8"/><path d="M9.5 17.5c2.2-1.4 4.3-1.4 6.5 0s4.3 1.4 6.5 0"/></svg>
+      <div class="brand__text">
+        <span class="brand__title">Canales Pluviales</span>
+        <span class="brand__sub">Cartagena de Indias · Visor geográfico</span>
       </div>
     </div>
 
-    <div class="topbar__filters">
-      <div class="search-box" id="search-box">
-        <svg class="search-box__icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="text" id="canal-search" class="search-box__input" placeholder="Buscar canal o barrio…" autocomplete="off" />
-        <kbd class="search-box__kbd" aria-hidden="true">/</kbd>
-        <button type="button" id="search-clear" class="search-box__clear" title="Limpiar búsqueda" style="display:none;">✕</button>
-        <div class="search-box__results" id="search-results"></div>
+    <div class="tools">
+      <div class="search" id="search-box">
+        <svg class="ico search__icon"><use href="#i-search"/></svg>
+        <input type="text" id="canal-search" class="search__input" placeholder="Buscar canal, barrio o ID" autocomplete="off" aria-label="Buscar" />
+        <kbd class="search__kbd" aria-hidden="true">/</kbd>
+        <button type="button" id="search-clear" class="search__clear" title="Limpiar búsqueda" hidden><svg class="ico"><use href="#i-x"/></svg></button>
+        <div class="search__results" id="search-results" role="listbox"></div>
       </div>
-      <div class="select-wrap">
-        <select id="filter-localidad" class="filter-select">
-          <option value="">Todas las localidades</option>
-          <option value="1">Localidad 1 – Histórica</option>
-          <option value="2">Localidad 2 – Virgen y Turística</option>
-          <option value="3">Localidad 3 – Industrial</option>
-        </select>
-      </div>
-      <div class="select-wrap">
-        <select id="filter-estado" class="filter-select">
-          <option value="">Todos los estados</option>
-          <option value="Bueno">Bueno</option>
-          <option value="Regular">Regular</option>
-          <option value="Deficiente">Deficiente</option>
-          <option value="Crítico">Crítico</option>
-        </select>
-      </div>
-      <button id="btn-reset" class="btn-reset" title="Limpiar filtros">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-        Limpiar
+
+      <select id="filter-localidad" class="select" aria-label="Filtrar por localidad">
+        <option value="">Todas las localidades</option>
+        <option value="1">Loc. 1 · Histórica y del Caribe Norte</option>
+        <option value="2">Loc. 2 · De la Virgen y Turística</option>
+        <option value="3">Loc. 3 · Industrial de la Bahía</option>
+      </select>
+
+      <select id="filter-estado" class="select" aria-label="Filtrar por estado">
+        <option value="">Todos los estados</option>
+        <option value="Bueno">Bueno</option>
+        <option value="Regular">Regular</option>
+        <option value="Deficiente">Deficiente</option>
+        <option value="Crítico">Crítico</option>
+      </select>
+
+      <button id="btn-reset" class="btn btn--dark" title="Quitar filtros y búsqueda">
+        <svg class="ico"><use href="#i-reset"/></svg><span>Limpiar</span>
       </button>
     </div>
 
     <div class="topbar__right">
-      <div class="live-chip" title="Sincronizado con Firebase">
-        <span class="live-chip__dot"></span>
-        <span class="live-chip__lbl">EN VIVO</span>
-        <span class="live-chip__clock" id="fx-clock">--:--</span>
-      </div>
-
-      <button class="btn-dashboard" id="btn-dashboard" title="Ir al Dashboard">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-        <span>Dashboard</span>
+      <span class="sync" id="sync-status" title="Estado de la conexión con la base de datos"></span>
+      <button class="btn btn--dark btn--icon" id="btn-fullscreen" title="Pantalla completa" aria-label="Pantalla completa">
+        <svg class="ico"><use href="#i-expand"/></svg>
       </button>
-
-      <button class="btn-readonly active" id="btn-readonly" title="Modo solo lectura activo — clic para editar">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        Solo lectura
+      <button class="btn btn--access" id="btn-readonly" title="Ingresar para editar">
+        <svg class="ico"><use id="btn-readonly-ico" href="#i-lock"/></svg><span id="btn-readonly-lbl">Solo lectura</span>
       </button>
     </div>
   </header>
 
-  <!-- ═══ LAYOUT ═══ -->
   <main class="layout">
-    <div id="map"></div>
+    <div id="map" aria-label="Mapa"></div>
 
-    <!-- Capa decorativa del mapa (no interactiva) -->
-    <div class="map-fx" aria-hidden="true">
-      <span class="map-fx__corner map-fx__corner--tl"></span>
-      <span class="map-fx__corner map-fx__corner--tr"></span>
-      <span class="map-fx__corner map-fx__corner--bl"></span>
-      <span class="map-fx__corner map-fx__corner--br"></span>
-      <span class="map-fx__scan"></span>
+    <!-- Panel izquierdo: resumen, capas y leyenda -->
+    <aside class="side" id="side">
+      <button class="side__toggle" id="side-toggle" aria-expanded="true" aria-controls="side-body">
+        <span>Capas y leyenda</span>
+        <svg class="ico"><use href="#i-chevron"/></svg>
+      </button>
+
+      <div class="side__body" id="side-body">
+        <section class="side__sec">
+          <dl class="summary">
+            <div><dt>Canales</dt><dd id="stat-total">—</dd></div>
+            <div><dt>Longitud de la red</dt><dd id="stat-km">—</dd></div>
+            <div><dt>Box culverts</dt><dd id="stat-bc">—</dd></div>
+            <div><dt>Con trazado</dt><dd id="stat-lineas">—</dd></div>
+          </dl>
+        </section>
+
+        <section class="side__sec">
+          <div class="side__head">
+            <h2 class="side__title">Capas</h2>
+            <button class="link-btn" id="toggle-all" type="button">Ocultar todo</button>
+          </div>
+          <div class="layers">
+            <button class="layer" id="toggle-puntos" type="button" aria-pressed="true" title="Mostrar u ocultar los puntos de los canales">
+              <span class="sym sym--point"></span>
+              <span class="layer__name">Puntos de canales</span>
+              <span class="layer__count" id="count-canales">0</span>
+              <svg class="ico layer__eye"><use href="#i-eye"/></svg>
+              <svg class="ico layer__eye-off"><use href="#i-eye-off"/></svg>
+            </button>
+            <button class="layer" id="toggle-lineas" type="button" aria-pressed="true" title="Mostrar u ocultar los trazados">
+              <span class="sym sym--line"></span>
+              <span class="layer__name">Trazados</span>
+              <span class="layer__count" id="count-trazados">0</span>
+              <svg class="ico layer__eye"><use href="#i-eye"/></svg>
+              <svg class="ico layer__eye-off"><use href="#i-eye-off"/></svg>
+            </button>
+            <button class="layer" id="toggle-boxculverts" type="button" aria-pressed="true" title="Mostrar u ocultar los box culverts">
+              <span class="sym sym--box"></span>
+              <span class="layer__name">Box culverts</span>
+              <span class="layer__count" id="count-bc">0</span>
+              <svg class="ico layer__eye"><use href="#i-eye"/></svg>
+              <svg class="ico layer__eye-off"><use href="#i-eye-off"/></svg>
+            </button>
+          </div>
+        </section>
+
+        <section class="side__sec">
+          <div class="side__head">
+            <h2 class="side__title">Estado</h2>
+            <span class="side__hint">clic para filtrar</span>
+          </div>
+          <ul class="legend" id="legend"></ul>
+        </section>
+
+        <section class="side__sec">
+          <h2 class="side__title">Mapa base</h2>
+          <div class="basemaps" id="basemaps" role="radiogroup" aria-label="Mapa base">
+            <button type="button" data-base="gris" role="radio">Gris</button>
+            <button type="button" data-base="calles" role="radio">Calles</button>
+            <button type="button" data-base="satelite" role="radio">Satélite</button>
+            <button type="button" data-base="topo" role="radio">Relieve</button>
+          </div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Coordenadas bajo el cursor -->
+    <div class="cursor-coords" id="cursor-coords" aria-hidden="true"></div>
+
+    <!-- Barra de edición (solo administrador) -->
+    <div class="editbar" id="editbar">
+      <span class="editbar__lbl">Edición</span>
+      <button class="btn btn--primary btn--sm" id="btn-add-canal" disabled>
+        <svg class="ico"><use href="#i-plus"/></svg>Nuevo canal
+      </button>
+      <button class="btn btn--ghost btn--sm" id="btn-add-boxculvert" disabled>
+        <svg class="ico"><use href="#i-plus"/></svg>Nuevo box culvert
+      </button>
     </div>
 
-    <!-- ─── HUD: estadísticas + dock de herramientas ─── -->
-    <section class="hud">
-      <div class="topbar__meta hud__stats">
-        <div class="topbar__stat fx-glow">
-          <span class="topbar__stat-lbl">Canales</span>
-          <span class="topbar__stat-val" id="stat-total">—</span>
-          <span class="topbar__stat-bar"><i></i></span>
-        </div>
-        <div class="topbar__stat fx-glow">
-          <span class="topbar__stat-lbl">Red total</span>
-          <span class="topbar__stat-val" id="stat-km">—</span>
-          <span class="topbar__stat-bar"><i></i></span>
-        </div>
-        <div class="topbar__stat fx-glow">
-          <span class="topbar__stat-lbl">Visibles</span>
-          <span class="topbar__stat-val" id="stat-visible">—</span>
-          <span class="topbar__stat-bar"><i></i></span>
-        </div>
-        <div class="topbar__stat fx-glow">
-          <span class="topbar__stat-lbl">Con trazado</span>
-          <span class="topbar__stat-val" id="stat-lineas">—</span>
-          <span class="topbar__stat-bar"><i></i></span>
-        </div>
-      </div>
+    <!-- Aviso de selección de punto -->
+    <div class="floatbar" id="pick-banner" hidden>
+      <svg class="ico"><use href="#i-target"/></svg>
+      <span id="pick-banner-text">Haga clic en el mapa para ubicar el elemento</span>
+      <button class="btn btn--ghost btn--sm" id="pick-cancel">Cancelar</button>
+    </div>
 
-      <div class="dock">
-        <div class="layer-toggles">
-          <button class="layer-btn active" id="toggle-puntos" title="Mostrar/ocultar puntos">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="6"/></svg>
-            Puntos
-          </button>
-          <button class="layer-btn active" id="toggle-lineas" title="Mostrar/ocultar trazados">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M4 18c4-1 5-8 8-8s4 5 8 2"/></svg>
-            Trazados
-          </button>
-          <button class="layer-btn" id="btn-mapstyle" title="Alternar mapa oscuro / claro">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-            <span id="btn-mapstyle-lbl">Oscuro</span>
-          </button>
-          <button class="layer-btn layer-btn--icon" id="btn-fullscreen" title="Pantalla completa">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-          </button>
-        </div>
-
-        <span class="dock__sep"></span>
-
-        <button class="btn-add" id="btn-add-canal" title="Añadir nuevo canal">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          Nuevo Canal
-        </button>
-
-        <button class="btn-add btn-add--boxculvert" id="btn-add-boxculvert" title="Añadir nuevo Box Culvert">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M2 20h20"/>
-            <path d="M4 20v-6a3 3 0 013-3h10a3 3 0 013 3v6"/>
-            <path d="M9 20v-5M14 20v-5"/>
-          </svg>
-          Box Culvert
-        </button>
+    <!-- Herramienta de dibujo -->
+    <div class="drawbar" id="draw-toolbar">
+      <div class="drawbar__head">
+        <span class="drawbar__lbl">Trazado</span>
+        <strong id="draw-canal-name">—</strong>
+        <span class="drawbar__pts" id="draw-pts">0 vértices</span>
       </div>
-    </section>
-
-    <!-- ─── DRAW TOOLBAR ─── -->
-    <div class="draw-toolbar" id="draw-toolbar">
-      <div class="draw-toolbar__title">
-        <span class="draw-toolbar__rec"></span>
-        Dibujando trazado
-      </div>
-      <div class="draw-toolbar__canal-name" id="draw-canal-name">—</div>
-      <div class="draw-toolbar__instructions" id="draw-instructions">
-        Haz clic en el mapa para marcar puntos del canal. Doble clic para finalizar.
-      </div>
-      <div class="draw-toolbar__stats">
-        <span id="draw-pts">0 puntos</span>
-      </div>
-      <div class="draw-toolbar__actions">
-        <button class="draw-btn draw-btn--undo" id="draw-undo">↩ Deshacer</button>
-        <button class="draw-btn draw-btn--cancel" id="draw-cancel">✕ Cancelar</button>
-        <button class="draw-btn draw-btn--save" id="draw-save" disabled>✓ Guardar</button>
+      <p class="drawbar__hint" id="draw-instructions">Haga clic en el mapa para agregar vértices. Doble clic para terminar.</p>
+      <div class="drawbar__actions">
+        <button class="btn btn--ghost btn--sm" id="draw-undo"><svg class="ico"><use href="#i-undo"/></svg>Deshacer</button>
+        <button class="btn btn--ghost btn--sm" id="draw-cancel">Cancelar</button>
+        <button class="btn btn--primary btn--sm" id="draw-save" disabled><svg class="ico"><use href="#i-check"/></svg>Guardar trazado</button>
       </div>
     </div>
 
-    <!-- ─── SIDE PANEL ─── -->
-    <aside class="panel" id="panel">
-      <button class="panel__close" id="panel-close" title="Cerrar">✕</button>
-
-      <div class="panel__header">
-        <div class="panel__header-glow"></div>
-        <div class="panel__badge" id="p-badge">—</div>
+    <!-- Ficha del elemento -->
+    <aside class="panel" id="panel" aria-hidden="true">
+      <div class="panel__head">
+        <div class="panel__eyebrow">
+          <span id="p-badge">—</span>
+          <span class="sep">·</span>
+          <span id="p-cuenca">—</span>
+        </div>
         <h2 class="panel__name" id="p-name">—</h2>
-        <span class="panel__cuenca" id="p-cuenca">—</span>
+        <div class="panel__tags">
+          <span class="pill" id="p-estado-pill"><span class="estado-dot" id="p-estado-dot"></span><span id="p-estado-label">—</span></span>
+          <span class="tag" id="p-etapa-badge">—</span>
+        </div>
+        <button class="panel__close" id="panel-close" title="Cerrar ficha" aria-label="Cerrar ficha"><svg class="ico"><use href="#i-x"/></svg></button>
       </div>
 
-      <div class="panel__estado-bar">
-        <span class="estado-dot" id="p-estado-dot"></span>
-        <span class="estado-label" id="p-estado-label">—</span>
-        <div class="panel__actions">
-          <button class="panel__action-btn panel__action-btn--draw" id="p-btn-draw" title="Dibujar trazado del canal">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l4-4 4 4 4-8 4 4"/></svg>
-            Dibujar
+      <div class="panel__actions admin-only">
+        <button class="btn btn--ghost btn--sm" id="p-btn-draw"><svg class="ico"><use href="#i-path"/></svg>Trazado</button>
+        <button class="btn btn--ghost btn--sm" id="p-btn-edit"><svg class="ico"><use href="#i-pencil"/></svg>Editar</button>
+        <button class="btn btn--ghost btn--sm btn--danger-text" id="p-btn-delete"><svg class="ico"><use href="#i-trash"/></svg>Eliminar</button>
+      </div>
+
+      <div class="panel__body">
+        <section class="psec">
+          <h3 class="psec__title">Datos generales</h3>
+          <dl class="attrs">
+            <div><dt>Localidad</dt><dd id="p-localidad">—</dd></div>
+            <div><dt>Barrio</dt><dd id="p-barrio">—</dd></div>
+            <div><dt>Longitud</dt><dd id="p-longitud">—</dd></div>
+            <div><dt>Tramo</dt><dd id="p-tramo">—</dd></div>
+            <div><dt>Sección</dt><dd id="p-seccion">—</dd></div>
+            <div><dt>Revestimiento</dt><dd id="p-revestimiento">—</dd></div>
+            <div><dt>Diseños definitivos</dt><dd id="p-disenios">—</dd></div>
+            <div><dt>Riesgo de inundación</dt><dd id="p-riesgo">—</dd></div>
+            <div><dt>Beneficiarios</dt><dd id="p-beneficiarios">—</dd></div>
+          </dl>
+        </section>
+
+        <section class="psec" id="p-trazado-section">
+          <h3 class="psec__title">Trazado</h3>
+          <div class="psec__row">
+            <span class="muted" id="p-trazado-info">Sin trazado registrado</span>
+            <button class="link-btn link-btn--danger admin-only" id="p-btn-delete-trazado" hidden>Borrar trazado</button>
+          </div>
+        </section>
+
+        <section class="psec">
+          <h3 class="psec__title">Documentos</h3>
+          <ul class="docs" id="p-docs"></ul>
+        </section>
+
+        <section class="psec" id="p-fotos-section" hidden>
+          <h3 class="psec__title">Fotografías <span class="psec__count" id="p-fotos-count"></span></h3>
+          <div class="photos" id="p-fotos-container"></div>
+        </section>
+
+        <section class="psec">
+          <h3 class="psec__title">Notas técnicas</h3>
+          <button class="row-btn" id="p-btn-comentarios">
+            <svg class="ico"><use href="#i-note"/></svg>
+            <span id="p-comentarios-lbl">Ver notas</span>
+            <span class="row-btn__count" id="p-comentarios-count" hidden>0</span>
           </button>
-          <button class="panel__action-btn panel__action-btn--edit" id="p-btn-edit" title="Editar canal">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-            Editar
-          </button>
-          <button class="panel__action-btn panel__action-btn--delete" id="p-btn-delete" title="Eliminar canal">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
-            Borrar
-          </button>
-        </div>
-      </div>
+        </section>
 
-      <div class="panel__grid">
-        <div class="panel__field">
-          <span class="field-icon">📍</span>
-          <div><div class="field-label">Localidad</div><div class="field-value" id="p-localidad">—</div></div>
-        </div>
-        <div class="panel__field">
-          <span class="field-icon">🏘️</span>
-          <div><div class="field-label">Barrio</div><div class="field-value" id="p-barrio">—</div></div>
-        </div>
-        <div class="panel__field">
-          <span class="field-icon">📏</span>
-          <div><div class="field-label">Longitud</div><div class="field-value" id="p-longitud">—</div></div>
-        </div>
-        <div class="panel__field">
-          <span class="field-icon">🧱</span>
-          <div><div class="field-label">Revestimiento</div><div class="field-value" id="p-revestimiento">—</div></div>
-        </div>
-        <div class="panel__field">
-          <span class="field-icon">📐</span>
-          <div><div class="field-label">Sección</div><div class="field-value" id="p-seccion">—</div></div>
-        </div>
-        <div class="panel__field">
-          <span class="field-icon">🗺️</span>
-          <div><div class="field-label">Inicio → Final</div><div class="field-value" id="p-tramo">—</div></div>
-        </div>
-        <div class="panel__field">
-          <span class="field-icon">📋</span>
-          <div><div class="field-label">Diseños definitivos</div><div class="field-value" id="p-disenios">—</div></div>
-        </div>
-        <div class="panel__field">
-          <span class="field-icon">🌊</span>
-          <div><div class="field-label">Riesgo inundación</div><div class="field-value" id="p-riesgo">—</div></div>
-        </div>
-        <div class="panel__field">
-          <span class="field-icon">🚧</span>
-          <div><div class="field-label">Etapa del canal</div><div class="field-value"><span class="etapa-badge-inline" id="p-etapa-badge">—</span></div></div>
-        </div>
-        <div class="panel__field">
-          <span class="field-icon">👤</span>
-          <div><div class="field-label">Beneficiarios</div><div class="field-value" id="p-beneficiarios">—</div></div>
-        </div>
-      </div>
+        <section class="psec">
+          <h3 class="psec__title">Ubicación</h3>
+          <div class="psec__row">
+            <code class="coords" id="p-coords">—</code>
+            <button class="link-btn" id="p-btn-copy" title="Copiar coordenadas"><svg class="ico"><use href="#i-copy"/></svg>Copiar</button>
+          </div>
+          <a class="link-btn" id="p-btn-gmaps" href="#" target="_blank" rel="noopener"><svg class="ico"><use href="#i-external"/></svg>Abrir en Google Maps</a>
+        </section>
 
-      <!-- Trazado info -->
-      <div class="panel__trazado" id="p-trazado-section">
-        <div class="trazado-header">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l4-4 4 4 4-8 4 4"/></svg>
-          Trazado
-        </div>
-        <div class="trazado-row">
-          <div class="trazado-info" id="p-trazado-info">Sin trazado registrado</div>
-          <button class="panel__action-btn panel__action-btn--delete" id="p-btn-delete-trazado" style="display:none;font-size:10px;padding:3px 7px;" title="Borrar trazado">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
-            Borrar trazado
-          </button>
-        </div>
-      </div>
-
-      <!-- Color picker -->
-      <div class="panel__color-section">
-        <span class="field-label">Color del punto y trazado</span>
-        <div class="color-picker-row">
-          <input type="color" id="p-color-input" class="color-swatch-input" title="Cambiar color" />
-          <span class="color-hint">Personaliza el color del marcador y línea</span>
-        </div>
-      </div>
-
-      <!-- Media buttons -->
-      <div class="panel__media-section" id="p-media-section">
-        <button class="media-btn media-btn--video" id="p-btn-video" style="display:none;">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-          Ver Video
-        </button>
-        <button class="media-btn media-btn--plano" id="p-btn-plano" style="display:none;">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-          Ver Plano
-        </button>
-        <button class="media-btn media-btn--ficha" id="p-btn-ficha" style="display:none;">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
-          Ficha Técnica
-        </button>
-        <button class="media-btn media-btn--informe" id="p-btn-informe" style="display:none;">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-          Ver Informe
-        </button>
-        <!-- Videos adicionales -->
-        <div id="p-extra-videos-section"></div>
-      </div>
-
-      <!-- Fotos -->
-      <div class="panel__fotos-section" id="p-fotos-section" style="display:none;">
-        <div class="trazado-header">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-          Fotos
-        </div>
-        <div class="fotos-grid" id="p-fotos-container"></div>
-      </div>
-
-      <div class="panel__comentarios-section">
-        <button class="btn-saber-mas" id="p-btn-comentarios">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
-          Saber más sobre el canal
-          <span class="btn-saber-mas__count" id="p-comentarios-count" style="display:none;">0</span>
-        </button>
-      </div>
-
-      <div class="panel__coords">
-        <span class="field-label">Coordenadas</span>
-        <span class="coords-val" id="p-coords">—</span>
-      </div>
-
-      <div class="panel__future">
-        <span class="future-tag">📊 PostGIS</span>
-        <span class="future-tag">🖼️ Foto drone</span>
+        <section class="psec admin-only">
+          <h3 class="psec__title">Color en el mapa</h3>
+          <div class="psec__row">
+            <label class="color-field">
+              <input type="color" id="p-color-input" />
+              <span>Color personalizado</span>
+            </label>
+            <button class="link-btn" id="p-color-reset">Usar color del estado</button>
+          </div>
+        </section>
       </div>
     </aside>
   </main>
 
-  <!-- ═══ MODAL CRUD ═══ -->
+  <!-- Formulario canal / box culvert -->
   <div class="modal-overlay" id="modal-overlay">
-    <div class="modal" id="modal">
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal__header">
-        <h3 class="modal__title" id="modal-title">Nuevo Canal</h3>
-        <button class="modal__close" id="modal-close">✕</button>
+        <h3 class="modal__title" id="modal-title">Nuevo canal</h3>
+        <button class="modal__close" id="modal-close" aria-label="Cerrar"><svg class="ico"><use href="#i-x"/></svg></button>
       </div>
       <div class="modal__body">
-        <div class="modal__section-title">Identificación</div>
-        <div class="modal__grid">
-          <div class="modal__field">
-            <label class="modal__label">ID Canal *</label>
-            <input class="modal__input" type="number" id="f-id" placeholder="ej. 101" />
+        <fieldset class="fs">
+          <legend>Identificación</legend>
+          <div class="grid">
+            <label class="field"><span class="field__lbl" id="f-id-lbl">ID del canal *</span><input class="input" type="number" id="f-id" placeholder="101" /></label>
+            <label class="field field--2"><span class="field__lbl">Nombre *</span><input class="input" type="text" id="f-nombre" placeholder="Canal …" /></label>
+            <label class="field"><span class="field__lbl">Cuenca</span><input class="input" type="text" id="f-cuenca" placeholder="A5" /></label>
+            <label class="field"><span class="field__lbl">Localidad *</span>
+              <select class="input" id="f-localidad">
+                <option value="">Seleccionar</option>
+                <option value="1">1 · Histórica y del Caribe Norte</option>
+                <option value="2">2 · De la Virgen y Turística</option>
+                <option value="3">3 · Industrial de la Bahía</option>
+              </select>
+            </label>
+            <label class="field"><span class="field__lbl">Barrio</span><input class="input" type="text" id="f-barrio" /></label>
           </div>
-          <div class="modal__field">
-            <label class="modal__label">Nombre *</label>
-            <input class="modal__input" type="text" id="f-nombre" placeholder="Canal ..." />
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">Cuenca</label>
-            <input class="modal__input" type="text" id="f-cuenca" placeholder="ej. A5" />
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">Localidad *</label>
-            <select class="modal__input" id="f-localidad">
-              <option value="">Seleccionar...</option>
-              <option value="1">1 – Histórica y del Caribe Norte</option>
-              <option value="2">2 – De la Virgen y Turística</option>
-              <option value="3">3 – Industrial de la Bahía</option>
-            </select>
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">Barrio</label>
-            <input class="modal__input" type="text" id="f-barrio" placeholder="Nombre del barrio" />
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">Longitud</label>
-            <input class="modal__input" type="text" id="f-longitud" placeholder="ej. 535 m" />
-          </div>
-        </div>
+        </fieldset>
 
-        <div class="modal__section-title">Técnico</div>
-        <div class="modal__grid">
-          <div class="modal__field">
-            <label class="modal__label">Inicio</label>
-            <input class="modal__input" type="text" id="f-inicio" placeholder="Punto de inicio" />
+        <fieldset class="fs">
+          <legend>Características técnicas</legend>
+          <div class="grid">
+            <label class="field"><span class="field__lbl">Longitud</span><input class="input" type="text" id="f-longitud" placeholder="535 m" /></label>
+            <label class="field"><span class="field__lbl">Inicio</span><input class="input" type="text" id="f-inicio" /></label>
+            <label class="field"><span class="field__lbl">Final / descarga</span><input class="input" type="text" id="f-final" /></label>
+            <label class="field"><span class="field__lbl">Sección</span>
+              <select class="input" id="f-seccion">
+                <option value="">Seleccionar</option>
+                <option>Rectangular</option><option>Trapezoidal</option><option>Circular</option><option>Irregular</option>
+              </select>
+            </label>
+            <label class="field"><span class="field__lbl">Revestimiento</span>
+              <select class="input" id="f-revestimiento">
+                <option value="">Seleccionar</option>
+                <option>Concreto</option><option>Mampostería</option><option>Tierra</option><option>Geotextil</option>
+              </select>
+            </label>
+            <label class="field"><span class="field__lbl">Diseños definitivos</span>
+              <select class="input" id="f-disenios"><option value="No">No</option><option value="Sí">Sí</option></select>
+            </label>
+            <label class="field"><span class="field__lbl">Riesgo de inundación</span>
+              <select class="input" id="f-riesgo">
+                <option value="">Seleccionar</option><option>Bajo</option><option>Medio</option><option>Alto</option>
+              </select>
+            </label>
           </div>
-          <div class="modal__field">
-            <label class="modal__label">Final</label>
-            <input class="modal__input" type="text" id="f-final" placeholder="Punto de descarga" />
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">Sección</label>
-            <select class="modal__input" id="f-seccion">
-              <option value="">Seleccionar...</option>
-              <option>Rectangular</option>
-              <option>Trapezoidal</option>
-              <option>Circular</option>
-              <option>Irregular</option>
-            </select>
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">Revestimiento</label>
-            <select class="modal__input" id="f-revestimiento">
-              <option value="">Seleccionar...</option>
-              <option>Concreto</option>
-              <option>Mampostería</option>
-              <option>Tierra</option>
-              <option>Geotextil</option>
-            </select>
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">Diseños definitivos</label>
-            <select class="modal__input" id="f-disenios">
-              <option value="No">No</option>
-              <option value="Sí">Sí</option>
-            </select>
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">Riesgo inundación</label>
-            <select class="modal__input" id="f-riesgo">
-              <option value="">Seleccionar...</option>
-              <option>Bajo</option>
-              <option>Medio</option>
-              <option>Alto</option>
-            </select>
-          </div>
-        </div>
+        </fieldset>
 
-        <div class="modal__section-title">Estado y ubicación</div>
-        <div class="modal__grid">
-          <div class="modal__field">
-            <label class="modal__label">Estado *</label>
-            <select class="modal__input" id="f-estado">
-              <option value="">Seleccionar...</option>
-              <option>Bueno</option>
-              <option>Regular</option>
-              <option>Deficiente</option>
-              <option>Crítico</option>
-            </select>
+        <fieldset class="fs">
+          <legend>Estado y ubicación</legend>
+          <div class="grid">
+            <label class="field"><span class="field__lbl">Estado *</span>
+              <select class="input" id="f-estado">
+                <option value="">Seleccionar</option><option>Bueno</option><option>Regular</option><option>Deficiente</option><option>Crítico</option>
+              </select>
+            </label>
+            <label class="field"><span class="field__lbl">Etapa *</span>
+              <select class="input" id="f-etapa">
+                <option value="Diagnóstico">Diagnóstico</option><option value="Factibilidad">Factibilidad</option><option value="Diseño de detalle">Diseño de detalle</option>
+              </select>
+            </label>
+            <label class="field"><span class="field__lbl">Beneficiarios</span><input class="input" type="number" min="0" step="1" id="f-beneficiarios" placeholder="850" /></label>
+            <label class="field"><span class="field__lbl">Latitud *</span><input class="input mono" type="number" step="0.000001" id="f-lat" placeholder="10.39…" /></label>
+            <label class="field"><span class="field__lbl">Longitud (coord.) *</span><input class="input mono" type="number" step="0.000001" id="f-lng" placeholder="-75.47…" /></label>
           </div>
-          <div class="modal__field modal__field--hint">
-            <label class="modal__label">Latitud *</label>
-            <input class="modal__input" type="number" step="0.00001" id="f-lat" placeholder="10.39..." />
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">Longitud coord. *</label>
-            <input class="modal__input" type="number" step="0.00001" id="f-lng" placeholder="-75.47..." />
-          </div>
-        </div>
-        <div class="modal__map-hint">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
-          Tip: también puedes hacer clic en el mapa con el modal cerrado para obtener coordenadas.
-        </div>
+          <p class="fs__note">Las coordenadas se llenan al elegir el punto en el mapa. En modo edición también puede arrastrar el marcador.</p>
+        </fieldset>
 
-        <div class="modal__section-title">Etapa y beneficiarios</div>
-        <div class="modal__grid">
-          <div class="modal__field">
-            <label class="modal__label">Etapa del canal *</label>
-            <select class="modal__input" id="f-etapa">
-              <option value="Diagnóstico">Diagnóstico</option>
-              <option value="Factibilidad">Factibilidad</option>
-              <option value="Diseño de detalle">Diseño de detalle</option>
-            </select>
-          </div>
-          <div class="modal__field">
-            <label class="modal__label">👤 Número de beneficiarios</label>
-            <input class="modal__input" type="number" min="0" step="1" id="f-beneficiarios" placeholder="ej. 850" />
-          </div>
-        </div>
-
-        <!-- ═══ MULTIMEDIA POR LINKS ═══ -->
-        <div class="modal__section-title">
-          Archivos multimedia
-          <span class="modal__section-note">(pega links públicos — Google Drive, YouTube, Dropbox, etc.)</span>
-        </div>
-        <div class="modal__grid">
-
-          <!-- VIDEOS — múltiples links -->
-          <div class="modal__field modal__field--full">
-            <label class="modal__label">🎬 Videos del trazado</label>
-            <div class="link-group" id="videos-group">
-              <!-- Se generan dinámicamente -->
+        <fieldset class="fs">
+          <legend>Archivos <span class="fs__legend-note">enlaces públicos: Google Drive, YouTube, Dropbox…</span></legend>
+          <div class="grid">
+            <div class="field field--full">
+              <span class="field__lbl">Videos</span>
+              <div class="link-group" id="videos-group"></div>
+              <button class="link-btn" type="button" id="btn-add-video"><svg class="ico"><use href="#i-plus"/></svg>Agregar video</button>
             </div>
-            <button class="link-add-btn" type="button" id="btn-add-video" style="margin-top:6px;">+ Añadir video</button>
-          </div>
-
-          <!-- PLANO PDF — un link -->
-          <div class="modal__field">
-            <label class="modal__label">📄 Plano (PDF)</label>
-            <input class="modal__input" type="url" id="f-plano" placeholder="https://..." />
-          </div>
-
-          <!-- FICHA TÉCNICA PDF — un link -->
-          <div class="modal__field">
-            <label class="modal__label">📋 Ficha Técnica (PDF)</label>
-            <input class="modal__input" type="url" id="f-ficha" placeholder="https://..." />
-          </div>
-
-          <!-- INFORME PDF — un link -->
-          <div class="modal__field">
-            <label class="modal__label">📑 Informe (PDF)</label>
-            <input class="modal__input" type="url" id="f-informe" placeholder="https://..." />
-          </div>
-
-          <!-- FOTOS — múltiples links -->
-          <div class="modal__field modal__field--full">
-            <label class="modal__label">🖼️ Fotos (links de imagen)</label>
-            <div class="link-group" id="fotos-group">
-              <!-- Se generan dinámicamente -->
+            <label class="field"><span class="field__lbl">Plano (PDF)</span><input class="input" type="url" id="f-plano" placeholder="https://" /></label>
+            <label class="field"><span class="field__lbl">Ficha técnica (PDF)</span><input class="input" type="url" id="f-ficha" placeholder="https://" /></label>
+            <label class="field"><span class="field__lbl">Informe (PDF)</span><input class="input" type="url" id="f-informe" placeholder="https://" /></label>
+            <div class="field field--full">
+              <span class="field__lbl">Fotografías</span>
+              <div class="link-group" id="fotos-group"></div>
+              <button class="link-btn" type="button" id="btn-add-foto"><svg class="ico"><use href="#i-plus"/></svg>Agregar foto</button>
             </div>
-            <button class="link-add-btn" type="button" id="btn-add-foto" style="margin-top:6px;">+ Añadir foto</button>
           </div>
-
-        </div>
+        </fieldset>
       </div>
       <div class="modal__footer">
-        <div class="modal__error" id="modal-error"></div>
-        <button class="btn-secondary" id="modal-cancel">Cancelar</button>
-        <button class="btn-primary" id="modal-save">Guardar canal</button>
+        <span class="form-error" id="modal-error"></span>
+        <button class="btn btn--ghost" id="modal-cancel">Cancelar</button>
+        <button class="btn btn--primary" id="modal-save">Guardar</button>
       </div>
     </div>
   </div>
 
-  <!-- ═══ CONFIRM DIALOG ═══ -->
+  <!-- Confirmación -->
   <div class="modal-overlay" id="confirm-overlay">
-    <div class="modal modal--sm modal--danger" id="confirm-modal">
-      <div class="modal__header">
-        <h3 class="modal__title">¿Eliminar canal?</h3>
-      </div>
-      <div class="modal__body">
-        <p class="confirm-text" id="confirm-text">Esta acción no se puede deshacer.</p>
-      </div>
+    <div class="modal modal--sm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="modal__header"><h3 class="modal__title" id="confirm-title">Eliminar</h3></div>
+      <div class="modal__body"><p class="confirm-text" id="confirm-text"></p></div>
       <div class="modal__footer">
-        <button class="btn-secondary" id="confirm-cancel">Cancelar</button>
-        <button class="btn-danger" id="confirm-ok">Eliminar</button>
+        <button class="btn btn--ghost" id="confirm-cancel">Cancelar</button>
+        <button class="btn btn--danger" id="confirm-ok">Eliminar</button>
       </div>
     </div>
   </div>
 
-  <!-- TOAST -->
-  <div class="toast" id="toast"></div>
-
-  <!-- ═══ LIGHTBOX VIEWER ═══ -->
-  <div class="lightbox-overlay" id="lightbox-overlay">
-    <div class="lightbox-container" id="lightbox-container">
-      <div class="lightbox-header">
-        <span class="lightbox-title" id="lightbox-title">Vista previa</span>
-        <button class="lightbox-close" id="lightbox-close" title="Cerrar (Esc)">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div class="lightbox-body" id="lightbox-body"></div>
-    </div>
-  </div>
-
-  <!-- ═══ LOGIN MODAL ═══ -->
+  <!-- Acceso -->
   <div class="modal-overlay" id="login-overlay">
-    <div class="modal modal--sm modal--login" id="login-modal">
+    <div class="modal modal--sm" role="dialog" aria-modal="true" aria-labelledby="login-title">
       <div class="modal__header">
-        <div class="modal__title-wrap">
-          <span class="modal__title-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          </span>
-          <h3 class="modal__title">Acceso Administrativo</h3>
-        </div>
-        <button class="modal__close" id="login-close">✕</button>
+        <h3 class="modal__title" id="login-title">Acceso para edición</h3>
+        <button class="modal__close" id="login-close" aria-label="Cerrar"><svg class="ico"><use href="#i-x"/></svg></button>
       </div>
       <div class="modal__body">
-        <div class="modal__section-title">Credenciales requeridas</div>
-        <div class="modal__grid">
-          <div class="modal__field modal__field--full">
-            <label class="modal__label">Usuario</label>
-            <input class="modal__input" type="text" id="login-user" placeholder="Ingrese usuario" autocomplete="username" />
-          </div>
-          <div class="modal__field modal__field--full">
-            <label class="modal__label">Contraseña</label>
-            <input class="modal__input" type="password" id="login-pass" placeholder="Ingrese contraseña" autocomplete="current-password" />
-          </div>
-        </div>
-        <div class="modal__error" id="login-error" style="margin-top:12px;"></div>
+        <label class="field field--full"><span class="field__lbl">Usuario</span><input class="input" type="text" id="login-user" autocomplete="username" /></label>
+        <label class="field field--full" style="margin-top:12px"><span class="field__lbl">Contraseña</span><input class="input" type="password" id="login-pass" autocomplete="current-password" /></label>
+        <p class="form-error" id="login-error"></p>
       </div>
       <div class="modal__footer">
-        <button class="btn-secondary" id="login-cancel">Cancelar</button>
-        <button class="btn-primary" id="login-submit">Acceder</button>
+        <button class="btn btn--ghost" id="login-cancel">Cancelar</button>
+        <button class="btn btn--primary" id="login-submit">Ingresar</button>
       </div>
     </div>
   </div>
 
-  <!-- ═══ MODAL COMENTARIOS ═══ -->
+  <!-- Notas técnicas -->
   <div class="modal-overlay" id="comentarios-overlay">
-    <div class="modal modal--comentarios" id="comentarios-modal">
+    <div class="modal modal--md" role="dialog" aria-modal="true" aria-labelledby="comentarios-title">
       <div class="modal__header">
-        <h3 class="modal__title" id="comentarios-title">Comentarios del canal</h3>
-        <button class="modal__close" id="comentarios-close">✕</button>
+        <h3 class="modal__title" id="comentarios-title">Notas técnicas</h3>
+        <button class="modal__close" id="comentarios-close" aria-label="Cerrar"><svg class="ico"><use href="#i-x"/></svg></button>
       </div>
       <div class="modal__body">
-        <div class="comentarios-list" id="comentarios-list">
-          <div class="comentarios-empty" id="comentarios-empty">Aún no hay comentarios sobre este canal.</div>
-        </div>
-
-        <div class="comentarios-add" id="comentarios-add">
-          <div class="modal__section-title">Agregar comentario</div>
-          <textarea class="modal__input comentario-textarea" id="comentario-texto" rows="3" placeholder="Escribe una nota técnica, avance o novedad sobre este canal..."></textarea>
-          <div class="comentarios-add__footer">
-            <span class="modal__error" id="comentario-error"></span>
-            <button class="btn-primary" id="btn-add-comentario">+ Agregar comentario</button>
+        <div class="notes" id="comentarios-list"></div>
+        <div class="notes-add" id="comentarios-add">
+          <label class="field field--full">
+            <span class="field__lbl">Nueva nota</span>
+            <textarea class="input" id="comentario-texto" rows="3" placeholder="Avance, visita de campo, novedad…"></textarea>
+          </label>
+          <div class="notes-add__foot">
+            <span class="form-error" id="comentario-error"></span>
+            <button class="btn btn--primary" id="btn-add-comentario">Agregar nota</button>
           </div>
         </div>
       </div>
       <div class="modal__footer">
-        <button class="btn-secondary" id="comentarios-cerrar">Cerrar</button>
+        <button class="btn btn--ghost" id="comentarios-cerrar">Cerrar</button>
       </div>
     </div>
   </div>
 
-  <!-- Scripts -->
+  <!-- Visor de archivos -->
+  <div class="lightbox" id="lightbox-overlay">
+    <div class="lightbox__box">
+      <div class="lightbox__head">
+        <span class="lightbox__title" id="lightbox-title">Vista previa</span>
+        <a class="link-btn link-btn--light" id="lightbox-open" href="#" target="_blank" rel="noopener" hidden><svg class="ico"><use href="#i-external"/></svg>Abrir en pestaña nueva</a>
+        <button class="lightbox__close" id="lightbox-close" title="Cerrar (Esc)" aria-label="Cerrar"><svg class="ico"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="lightbox__body" id="lightbox-body"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script type="module" src="script.js"></script>
-  <script type="module" src="search-dashboard.js"></script>
-  <script src="fx.js" defer></script>
 </body>
 </html>

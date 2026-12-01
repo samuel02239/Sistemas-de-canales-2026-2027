@@ -1,18 +1,17 @@
-/* ═══════════════════════════════════════════════════════════════
-   VISOR SIG — CANALES PLUVIALES CARTAGENA DE INDIAS
-   script.js — v4 (Firebase Realtime DB + Links multimedia)
-   ═══════════════════════════════════════════════════════════════ */
+/* Visor de canales pluviales · Cartagena de Indias
+   Mapa (Leaflet) + datos en Firebase Realtime Database.
+
+   Estructura en la base de datos (sin cambios respecto a versiones anteriores):
+     /canales/{id}      objeto canal
+     /boxculverts/{id}  objeto box culvert (mismo esquema)
+*/
 
 'use strict';
 
-/* ─────────────────────────────────────────────────────────────
-   FIREBASE — Realtime Database
-   ───────────────────────────────────────────────────────────── */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import {
-  getDatabase, ref, set, get, remove, onValue, off
-} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+import { getDatabase, ref, set, get, remove } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
+/* ── Firebase ─────────────────────────────────────────────── */
 const firebaseConfig = {
   apiKey:            'AIzaSyAZWt1Lt0zw7NOPiBGeBtaAKD3XM_F1-1k',
   authDomain:        'canalesfluviales.firebaseapp.com',
@@ -23,1723 +22,1375 @@ const firebaseConfig = {
   appId:             '1:778776793484:web:ebdf4a3b42c446f26dc6a9'
 };
 
-const fbApp = initializeApp(firebaseConfig);
-const db    = getDatabase(fbApp);
+const db = getDatabase(initializeApp(firebaseConfig));
+const fbSet    = (path, value) => set(ref(db, path), value);
+const fbGet    = (path) => get(ref(db, path)).then(s => s.val());
+const fbRemove = (path) => remove(ref(db, path));
 
-/* ─── Helpers Firebase ─── */
-function fbRef(path)          { return ref(db, path); }
-function fbSet(path, value)   { return set(fbRef(path), value); }
-function fbGet(path)          { return get(fbRef(path)).then(s => s.val()); }
-function fbRemove(path)       { return remove(fbRef(path)); }
-
-/* ─────────────────────────────────────────────────────────────
-   CONSTANTES
-   ───────────────────────────────────────────────────────────── */
+/* ── Constantes ───────────────────────────────────────────── */
 const LOCALIDAD_NAMES = {
   1: 'Histórica y del Caribe Norte',
   2: 'De la Virgen y Turística',
   3: 'Industrial de la Bahía'
 };
 
-const ADMIN_CREDENTIALS = {
-  user: 'Admin',
-  pass: 'Valo2026'
-   
+const ADMIN_CREDENTIALS = { user: 'Admin', pass: 'Valo2026' };
+
+const ESTADOS = [
+  { key: 'Bueno',      cls: 'estado-bueno',      color: '#2e7d4f' },
+  { key: 'Regular',    cls: 'estado-regular',    color: '#c99419' },
+  { key: 'Deficiente', cls: 'estado-deficiente', color: '#d9661f' },
+  { key: 'Crítico',    cls: 'estado-critico',    color: '#b42318' }
+];
+const DEFAULT_COLOR = '#1859a8';
+
+const TYPE = {
+  canal:      { label: 'Canal',       path: 'canales' },
+  boxculvert: { label: 'Box culvert', path: 'boxculverts' }
 };
 
-const ETAPAS = ['Diagnóstico', 'Factibilidad', 'Diseño de detalle'];
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
+const BASEMAPS = {
+  gris: () => L.layerGroup([
+    L.tileLayer(`${ESRI}/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`, {
+      attribution: 'Mapa base &copy; Esri, HERE, Garmin, &copy; OpenStreetMap', maxNativeZoom: 16, maxZoom: 19
+    }),
+    L.tileLayer(`${ESRI}/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, {
+      maxNativeZoom: 16, maxZoom: 19
+    })
+  ]),
+  calles: () => L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    maxZoom: 19
+  }),
+  satelite: () => L.layerGroup([
+    L.tileLayer(`${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, {
+      attribution: 'Imágenes &copy; Esri, Maxar, Earthstar Geographics', maxZoom: 19
+    }),
+    L.tileLayer(`${ESRI}/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 19, opacity: 0.8 }),
+    L.tileLayer(`${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 19 })
+  ]),
+  topo: () => L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap &copy; <a href="https://opentopomap.org">OpenTopoMap</a>',
+    maxZoom: 17
+  })
+};
 
-/* ─────────────────────────────────────────────────────────────
-   ESTADO GLOBAL
-   ───────────────────────────────────────────────────────────── */
-let canales         = [];
+/* ── Estado ───────────────────────────────────────────────── */
+let canales = [];
+let boxculverts = [];
 let filteredCanales = [];
-let boxculverts        = [];
-let filteredBoxculverts= [];
-let map             = null;
-let markersLayer    = null;
-let linesLayer      = null;
-let bcMarkersLayer  = null;
-let activeMarker    = null;
-let activeCanal     = null;
-let activeEntityType= 'canal';   // 'canal' | 'boxculvert' — tipo de la entidad activa en el panel
-let editingId       = null;
-let editingType     = 'canal';   // 'canal' | 'boxculvert' — tipo de la entidad que se está editando en el modal
+let filteredBoxculverts = [];
 
-let showPuntos  = true;
-let showLineas  = true;
-let isAdmin     = false;
+let map, linesLayer, canalLayer, bcLayer, baseLayer = null;
+const markerIndex = new Map();          // "tipo:id" → marker
 
-let pickPointMode = false;
-let pickPointType = 'canal'; // 'canal' | 'boxculvert' — qué se está creando al elegir un punto
-let drawMode      = false;
-let drawCanal     = null;
-let drawPoints    = [];
-let drawPolyline  = null;
-let drawMarkers   = [];
+let active = null;                      // { type, entity }
+let editing = { id: null, type: 'canal' };
+let isAdmin = false;
 
-/* ─────────────────────────────────────────────────────────────
-   PERSISTENCIA — Firebase Realtime Database
-   Estructura: /canales/{id} = objeto canal (sin base64)
-   Los links de multimedia van dentro del objeto canal:
-     videos: [ url, url, ... ]
-     plano: url | null
-     ficha: url | null
-     informe: url | null
-     fotos: [ url, url, ... ]
-   ───────────────────────────────────────────────────────────── */
+const filters = { localidad: '', estado: '', query: '' };
+const visible = { puntos: true, lineas: true, boxculverts: true };
 
-/** Limpia un canal para guardar en Firebase (elimina nulls innecesarios) */
+let pickType = null;                    // tipo que se está ubicando en el mapa
+const draw = { on: false, canal: null, points: [], line: null, vertices: [] };
+
+const $ = (id) => document.getElementById(id);
+
+const store = {
+  get(k, d = null) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } }
+};
+
+/* ── Utilidades ───────────────────────────────────────────── */
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function safeUrl(url) {
+  const u = String(url || '').trim();
+  return /^https?:\/\//i.test(u) ? u : '';
+}
+
+function normalize(text) {
+  return String(text ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+}
+
+const estadoInfo = (estado) => ESTADOS.find(e => e.key === estado) || null;
+const getEstadoColor = (estado) => estadoInfo(estado)?.color || DEFAULT_COLOR;
+const entityColor = (e) => e.color || getEstadoColor(e.estado);
+const hasTrazado = (c) => Array.isArray(c.trazado) && c.trazado.length >= 2;
+
+function toInt(v) {
+  return Number.isFinite(v) ? v : (parseInt(v, 10) || 0);
+}
+
+/** Convierte textos como "535 m", "1.250 m", "1,2 km" a metros. */
+function parseLongitudM(text) {
+  if (!text) return NaN;
+  const t = String(text).toLowerCase();
+  const m = t.match(/\d[\d.,]*/);
+  if (!m) return NaN;
+  let n = m[0];
+  const km = /km/.test(t);
+  if (!km && /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(n)) n = n.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(n)) n = n.replace(/,/g, '');
+  else n = n.replace(',', '.');
+  const v = parseFloat(n);
+  return km ? v * 1000 : v;
+}
+
+function hora() {
+  return new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatFecha(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  return d.toLocaleString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
+}
+
+const isNarrow = () => window.matchMedia('(max-width: 860px)').matches;
+
+/* ── Avisos y estado de sincronización ───────────────────── */
+let toastTimer = null;
+function showToast(msg, type = 'info') {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = `toast ${type} show`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function setSync(state, text) {
+  const el = $('sync-status');
+  el.className = `sync is-${state}`;
+  el.textContent = text;
+}
+
+/* ── Persistencia ─────────────────────────────────────────── */
 function cleanForDB(c) {
   return {
-    id:             c.id,
-    nombre:         c.nombre         || '',
-    cuenca:         c.cuenca         || '—',
-    localidad:      c.localidad      || 1,
-    localidadNombre:c.localidadNombre|| '',
-    barrio:         c.barrio         || '—',
-    longitud:       c.longitud       || '—',
-    inicio:         c.inicio         || '—',
-    final:          c.final          || '—',
-    seccion:        c.seccion        || '—',
-    revestimiento:  c.revestimiento  || '—',
-    disenios:       c.disenios       || 'No',
-    estado:         c.estado         || 'Regular',
-    riesgo:         c.riesgo         || '—',
-    etapa:          c.etapa          || 'Diagnóstico',
-    beneficiarios:  Number.isFinite(c.beneficiarios) ? c.beneficiarios : (parseInt(c.beneficiarios) || 0),
-    lat:            c.lat,
-    lng:            c.lng,
-    color:          c.color          || null,
-    trazado:        c.trazado        || null,
-    // Multimedia como links
-    videos:  Array.isArray(c.videos) ? c.videos.filter(v => v && v.trim()) : [],
-    plano:   c.plano   || null,
-    ficha:   c.ficha   || null,
-    informe: c.informe || null,
-    fotos:   Array.isArray(c.fotos)  ? c.fotos.filter(f => f && f.trim())  : [],
-    // Comentarios del ingeniero/administrador sobre el canal
-    comentarios: Array.isArray(c.comentarios) ? c.comentarios : [],
+    id:              c.id,
+    nombre:          c.nombre          || '',
+    cuenca:          c.cuenca          || '—',
+    localidad:       c.localidad       || 1,
+    localidadNombre: c.localidadNombre || '',
+    barrio:          c.barrio          || '—',
+    longitud:        c.longitud        || '—',
+    inicio:          c.inicio          || '—',
+    final:           c.final           || '—',
+    seccion:         c.seccion         || '—',
+    revestimiento:   c.revestimiento   || '—',
+    disenios:        c.disenios        || 'No',
+    estado:          c.estado          || 'Regular',
+    riesgo:          c.riesgo          || '—',
+    etapa:           c.etapa           || 'Diagnóstico',
+    beneficiarios:   toInt(c.beneficiarios),
+    lat:             c.lat,
+    lng:             c.lng,
+    color:           c.color           || null,
+    trazado:         c.trazado         || null,
+    videos:          Array.isArray(c.videos) ? c.videos.filter(v => v && v.trim()) : [],
+    plano:           c.plano           || null,
+    ficha:           c.ficha           || null,
+    informe:         c.informe         || null,
+    fotos:           Array.isArray(c.fotos) ? c.fotos.filter(f => f && f.trim()) : [],
+    comentarios:     Array.isArray(c.comentarios) ? c.comentarios : []
   };
 }
 
-/** Guarda UN canal en Firebase */
-async function saveCanal(canal) {
-  const data = cleanForDB(canal);
+function normalizeEntity(c) {
+  return {
+    ...c,
+    lat:           parseFloat(c.lat),
+    lng:           parseFloat(c.lng),
+    videos:        Array.isArray(c.videos) ? c.videos : [],
+    fotos:         Array.isArray(c.fotos) ? c.fotos : [],
+    comentarios:   Array.isArray(c.comentarios) ? c.comentarios : [],
+    etapa:         c.etapa || 'Diagnóstico',
+    beneficiarios: toInt(c.beneficiarios)
+  };
+}
+
+async function loadCollection(path) {
+  const data = await fbGet(path);
+  if (!data) return [];
+  return Object.values(data)
+    .filter(Boolean)
+    .map(normalizeEntity)
+    .filter(e => Number.isFinite(e.lat) && Number.isFinite(e.lng));
+}
+
+async function saveEntity(type, entity) {
+  setSync('busy', 'Guardando…');
   try {
-    await fbSet(`canales/${canal.id}`, data);
-    showSyncIndicator('✓ Guardado en Firebase', 'ok');
+    await fbSet(`${TYPE[type].path}/${entity.id}`, cleanForDB(entity));
+    setSync('ok', `Guardado ${hora()}`);
+    return true;
   } catch (e) {
-    console.error('Error guardando en Firebase:', e);
-    showSyncIndicator('✗ Error al guardar', 'error');
+    console.error('Error al guardar en Firebase:', e);
+    setSync('error', 'Error al guardar');
+    showToast('No se pudo guardar. Revise la conexión e intente de nuevo.', 'error');
+    return false;
   }
 }
 
-/** Elimina un canal de Firebase */
-async function removeCanal(id) {
+async function removeEntity(type, id) {
+  setSync('busy', 'Eliminando…');
   try {
-    await fbRemove(`canales/${id}`);
-    showSyncIndicator('✓ Canal eliminado de Firebase', 'ok');
+    await fbRemove(`${TYPE[type].path}/${id}`);
+    setSync('ok', `Guardado ${hora()}`);
+    return true;
   } catch (e) {
-    console.error('Error eliminando canal:', e);
-    showSyncIndicator('✗ Error al eliminar', 'error');
+    console.error('Error al eliminar en Firebase:', e);
+    setSync('error', 'Error al eliminar');
+    showToast('No se pudo eliminar. Revise la conexión.', 'error');
+    return false;
   }
 }
 
-/** Carga todos los canales desde Firebase (una sola vez al iniciar) */
-async function loadCanalesFromFirebase() {
-  try {
-    const data = await fbGet('canales');
-    if (!data) return [];
-    // data es un objeto { id: canal, ... }
-    return Object.values(data).map(c => ({
-      ...c,
-      videos: Array.isArray(c.videos) ? c.videos : [],
-      fotos:  Array.isArray(c.fotos)  ? c.fotos  : [],
-      comentarios: Array.isArray(c.comentarios) ? c.comentarios : [],
-      etapa: c.etapa || 'Diagnóstico',
-      beneficiarios: Number.isFinite(c.beneficiarios) ? c.beneficiarios : (parseInt(c.beneficiarios) || 0),
-    }));
-  } catch (e) {
-    console.error('Error cargando desde Firebase:', e);
-    showSyncIndicator('✗ Error al cargar datos', 'error');
-    return [];
-  }
-}
+const collection = (type) => (type === 'boxculvert' ? boxculverts : canales);
 
-/* ─────────────────────────────────────────────────────────────
-   BOX CULVERTS — Persistencia separada en Firebase
-   Estructura: /boxculverts/{id} = objeto box culvert
-   (mismo esquema que un canal, pero en su propia colección para
-   no mezclarlos con los canales)
-   ───────────────────────────────────────────────────────────── */
-
-/** Guarda UN box culvert en Firebase */
-async function saveBoxculvert(entity) {
-  const data = cleanForDB(entity);
-  try {
-    await fbSet(`boxculverts/${entity.id}`, data);
-    showSyncIndicator('✓ Guardado en Firebase', 'ok');
-  } catch (e) {
-    console.error('Error guardando box culvert en Firebase:', e);
-    showSyncIndicator('✗ Error al guardar', 'error');
-  }
-}
-
-/** Elimina un box culvert de Firebase */
-async function removeBoxculvertFB(id) {
-  try {
-    await fbRemove(`boxculverts/${id}`);
-    showSyncIndicator('✓ Box culvert eliminado de Firebase', 'ok');
-  } catch (e) {
-    console.error('Error eliminando box culvert:', e);
-    showSyncIndicator('✗ Error al eliminar', 'error');
-  }
-}
-
-/** Carga todos los box culverts desde Firebase */
-async function loadBoxculvertsFromFirebase() {
-  try {
-    const data = await fbGet('boxculverts');
-    if (!data) return [];
-    return Object.values(data).map(c => ({
-      ...c,
-      videos: Array.isArray(c.videos) ? c.videos : [],
-      fotos:  Array.isArray(c.fotos)  ? c.fotos  : [],
-      comentarios: Array.isArray(c.comentarios) ? c.comentarios : [],
-      etapa: c.etapa || 'Diagnóstico',
-      beneficiarios: Number.isFinite(c.beneficiarios) ? c.beneficiarios : (parseInt(c.beneficiarios) || 0),
-    }));
-  } catch (e) {
-    console.error('Error cargando box culverts desde Firebase:', e);
-    showSyncIndicator('✗ Error al cargar datos', 'error');
-    return [];
-  }
-}
-
-/* ─────────────────────────────────────────────────────────────
-   SYNC INDICATOR
-   ───────────────────────────────────────────────────────────── */
-let _syncIndicatorTimer = null;
-
-function showSyncIndicator(msg, type) {
-  let el = document.getElementById('sync-indicator');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'sync-indicator';
-    el.style.cssText = [
-      'position:fixed', 'bottom:16px', 'right:16px',
-      'background:#0d1117', 'border:1px solid rgba(77,159,255,0.25)',
-      'border-radius:8px', 'padding:7px 13px',
-      'font-size:11px', "font-family:'Space Mono',monospace",
-      'z-index:9998', 'transition:opacity 0.3s',
-      'box-shadow:0 4px 16px rgba(0,0,0,0.4)'
-    ].join(';');
-    document.body.appendChild(el);
-  }
-  const color = type === 'ok' ? '#22c55e' : type === 'warn' ? '#f5a623' : '#ef4444';
-  el.style.color        = color;
-  el.style.borderColor  = color + '44';
-  el.style.opacity      = '1';
-  el.textContent        = msg;
-  clearTimeout(_syncIndicatorTimer);
-  _syncIndicatorTimer   = setTimeout(() => { el.style.opacity = '0'; }, 3500);
-}
-
-/* ─────────────────────────────────────────────────────────────
-   INICIALIZACIÓN
-   ───────────────────────────────────────────────────────────── */
+/* ── Inicio ───────────────────────────────────────────────── */
 async function initApp() {
-  showSyncIndicator('⏳ Cargando datos...', 'warn');
-
-  canales = await loadCanalesFromFirebase();
-  filteredCanales = [...canales];
-
-  boxculverts = await loadBoxculvertsFromFirebase();
-  filteredBoxculverts = [...boxculverts];
-
   initMap();
-  initLegend();
+  initSide();
   initFilters();
-  initLayerToggles();
+  initSearch();
+  initPanel();
   initCRUD();
   initDrawTools();
-  initAdminToggle();
-  initLoginModal();
-  initModalMultimedia();
+  initAdmin();
   initComentarios();
+  initLightbox();
+  initShortcuts();
 
-  renderAll(canales, filteredCanales);
-  renderBoxculverts();
+  $('loader-text').textContent = 'Conectando con la base de datos…';
+  try {
+    const [c, b] = await Promise.all([loadCollection('canales'), loadCollection('boxculverts')]);
+    canales = c;
+    boxculverts = b;
+    setSync('ok', `Datos cargados ${hora()}`);
+  } catch (e) {
+    console.error('Error cargando datos:', e);
+    setSync('error', 'Sin conexión con la base de datos');
+    showToast('No se pudieron cargar los datos. Recargue la página.', 'error');
+  }
+
+  applyFilters();
   applyAdminState();
+  document.body.classList.remove('is-loading');
+  setTimeout(() => map.invalidateSize(), 50);
 }
 
-/* ─────────────────────────────────────────────────────────────
-   MAPA
-   ───────────────────────────────────────────────────────────── */
+/* ── Mapa ─────────────────────────────────────────────────── */
 function initMap() {
   map = L.map('map', {
     center: [10.3910, -75.4794],
-    zoom: 12,
+    zoom: 13,
     minZoom: 10,
     maxZoom: 19,
-    zoomControl: true,
-    attributionControl: true
+    zoomControl: false
   });
 
-  const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-    maxZoom: 19
-  });
+  L.control.zoom({ position: 'bottomright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(map);
+  L.control.scale({ position: 'bottomleft', imperial: false, maxWidth: 140 }).addTo(map);
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
 
-  const satelliteLayer = L.tileLayer(
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    { attribution: 'Tiles &copy; Esri', maxZoom: 19 }
-  );
+  linesLayer = L.layerGroup().addTo(map);
+  canalLayer = L.layerGroup().addTo(map);
+  bcLayer    = L.layerGroup().addTo(map);
 
-  const hybridLabels = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, opacity: 0.6
-  });
-
-  const hybridGroup = L.layerGroup([satelliteLayer, hybridLabels]);
-
-  const topoLayer = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
-    attribution: 'Map data: &copy; OpenStreetMap | Style: &copy; OpenTopoMap',
-    maxZoom: 17
-  });
-
-  osmLayer.addTo(map);
-  L.control.layers(
-    { 'Calles (OSM)': osmLayer, 'Satélite': satelliteLayer, 'Híbrido': hybridGroup, 'Topográfico': topoLayer },
-    null, { position: 'topright', collapsed: true }
-  ).addTo(map);
-
-  linesLayer   = L.layerGroup().addTo(map);
-  markersLayer = L.layerGroup().addTo(map);
-  bcMarkersLayer = L.layerGroup().addTo(map);
+  setBasemap(store.get('basemap', 'gris'));
 
   map.on('click', (e) => {
-    if (drawMode)      { addDrawPoint(e.latlng); return; }
-    if (pickPointMode) { finishPickPoint(e.latlng); return; }
-    if (activeMarker) {
-      getMarkerEl(activeMarker)?.classList.remove('active');
-      activeMarker = null;
-    }
-    activeCanal = null;
-    activeEntityType = 'canal';
-    closePanel();
+    if (draw.on)  { addDrawPoint(e.latlng); return; }
+    if (pickType) { finishPickPoint(e.latlng); return; }
+    clearSelection();
   });
 
   map.on('dblclick', (e) => {
-    if (drawMode) { e.originalEvent.stopPropagation(); finishDraw(); }
+    if (draw.on) { L.DomEvent.stop(e); finishDraw(); }
   });
+
+  const coords = $('cursor-coords');
+  map.on('mousemove', (e) => { coords.textContent = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`; });
+  map.on('mouseout', () => { coords.textContent = ''; });
 }
 
-/* ─────────────────────────────────────────────────────────────
-   RENDER ALL
-   ───────────────────────────────────────────────────────────── */
-function renderAll(allData, visibleData) {
-  markersLayer.clearLayers();
-  linesLayer.clearLayers();
+function setBasemap(key) {
+  if (!BASEMAPS[key]) key = 'gris';
+  if (baseLayer) map.removeLayer(baseLayer);
+  baseLayer = BASEMAPS[key]().addTo(map);
+  if (baseLayer.bringToBack) baseLayer.bringToBack();
+  document.querySelectorAll('#basemaps button').forEach(b => {
+    b.setAttribute('aria-checked', String(b.dataset.base === key));
+  });
+  store.set('basemap', key);
+}
 
-  allData.forEach(canal => {
-    if (canal.trazado && canal.trazado.length >= 2) drawCanalLine(canal);
+/* ── Render ───────────────────────────────────────────────── */
+function render() {
+  linesLayer.clearLayers();
+  canalLayer.clearLayers();
+  bcLayer.clearLayers();
+  markerIndex.clear();
+
+  filteredCanales.forEach(c => {
+    if (hasTrazado(c)) drawCanalLine(c);
+    const m = createMarker('canal', c);
+    m.addTo(canalLayer);
+    markerIndex.set(`canal:${c.id}`, m);
   });
 
-  visibleData.forEach(canal => {
-    createMarker(canal).addTo(markersLayer);
+  filteredBoxculverts.forEach(b => {
+    const m = createMarker('boxculvert', b);
+    m.addTo(bcLayer);
+    markerIndex.set(`boxculvert:${b.id}`, m);
   });
 
   applyLayerVisibility();
-  updateStats(allData, visibleData);
+  updateCounts();
+  renderLegend();
+}
+
+function tooltipHtml(type, e) {
+  return `<strong>${escapeHtml(e.nombre)}</strong><span>${TYPE[type].label} ${escapeHtml(e.id)} · ${escapeHtml(e.estado || '—')}</span>`;
 }
 
 function drawCanalLine(canal) {
-  const color = canal.color || getEstadoColor(canal.estado);
+  const color = entityColor(canal);
+  const casing = L.polyline(canal.trazado, {
+    color: '#ffffff', weight: 8, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false
+  });
   const line = L.polyline(canal.trazado, {
-    color, weight: 4, opacity: 0.75, smoothFactor: 1,
-    lineCap: 'round', lineJoin: 'round'
+    color, weight: 4, opacity: 0.95, lineCap: 'round', lineJoin: 'round'
   });
 
+  line.bindTooltip(tooltipHtml('canal', canal), { className: 'map-tip', direction: 'top', sticky: true });
+  line.on('mouseover', () => line.setStyle({ weight: 6 }));
+  line.on('mouseout',  () => line.setStyle({ weight: 4 }));
   line.on('click', (e) => {
-    L.DomEvent.stopPropagation(e);
-    markersLayer.eachLayer(marker => {
-      if (marker._canal?.id === canal.id) selectMarker(marker, canal);
-    });
+    L.DomEvent.stop(e);
+    if (draw.on || pickType) return;
+    selectEntity('canal', canal, false);
   });
 
-  line.bindTooltip(
-    `<strong>${canal.nombre}</strong><br/><span style="color:#6b7c99;font-size:10px">${canal.trazado.length} puntos · ${canal.estado}</span>`,
-    { className: 'canal-tooltip', direction: 'top', sticky: true }
-  );
-
-  line._canalId = canal.id;
+  casing.addTo(linesLayer);
   line.addTo(linesLayer);
 }
 
-/* ─────────────────────────────────────────────────────────────
-   MARCADORES
-   ───────────────────────────────────────────────────────────── */
-/** Obtiene el elemento visual interno de un marker, sea canal o box culvert */
-function getMarkerEl(marker) {
-  return marker?.getElement?.()?.querySelector('.canal-marker, .bc-marker');
-}
-
-function createMarker(canal) {
-  const estadoClass = getEstadoClass(canal.estado);
-  const customColor = canal.color || null;
-  const colorStyle  = customColor ? `background:${customColor}!important;` : '';
-
+function createMarker(type, entity) {
+  const cls = type === 'boxculvert' ? 'bc-marker' : 'canal-marker';
+  const isActive = active && active.type === type && active.entity.id === entity.id;
   const icon = L.divIcon({
     className: '',
-    html: `<div class="canal-marker ${estadoClass}" data-id="${canal.id}" style="${colorStyle}"></div>`,
-    iconSize: [32, 32], iconAnchor: [16, 32], popupAnchor: [0, -36]
+    html: `<div class="${cls}${isActive ? ' active' : ''}" style="--c:${escapeHtml(entityColor(entity))}"></div>`,
+    iconSize: [18, 18],
+    iconAnchor: [9, 9]
   });
 
-  const marker = L.marker([canal.lat, canal.lng], { icon, draggable: isAdmin });
+  const marker = L.marker([entity.lat, entity.lng], {
+    icon,
+    draggable: isAdmin,
+    keyboard: true,
+    title: entity.nombre,
+    riseOnHover: true,
+    zIndexOffset: type === 'boxculvert' ? 100 : 0
+  });
 
-  marker.bindTooltip(
-    `<strong>${canal.nombre}</strong><br/><span style="color:#6b7c99;font-size:10px">Canal #${canal.id} · ${canal.estado}</span>`,
-    { className: 'canal-tooltip', direction: 'top', offset: [0, -8] }
-  );
+  marker.bindTooltip(tooltipHtml(type, entity), { className: 'map-tip', direction: 'top', offset: [0, -8] });
 
   marker.on('click', (e) => {
-    if (drawMode) return;
-    e.originalEvent.stopPropagation();
-    selectMarker(marker, canal);
+    L.DomEvent.stop(e);
+    if (draw.on || pickType) return;
+    selectEntity(type, entity);
   });
 
   marker.on('dragend', async (e) => {
-    const newLatLng = e.target.getLatLng();
-    const idx = canales.findIndex(c => c.id === canal.id);
-    if (idx !== -1) {
-      canales[idx].lat = parseFloat(newLatLng.lat.toFixed(6));
-      canales[idx].lng = parseFloat(newLatLng.lng.toFixed(6));
-      canal.lat = canales[idx].lat;
-      canal.lng = canales[idx].lng;
-      await saveCanal(canales[idx]);
-      if (activeCanal?.id === canal.id) {
-        document.getElementById('p-coords').textContent =
-          `${canal.lat.toFixed(5)}, ${canal.lng.toFixed(5)}`;
-      }
-      showToast(`Posición de ${canal.nombre} actualizada`, 'success');
+    const p = e.target.getLatLng();
+    const prev = [entity.lat, entity.lng];
+    entity.lat = parseFloat(p.lat.toFixed(6));
+    entity.lng = parseFloat(p.lng.toFixed(6));
+    if (await saveEntity(type, entity)) {
+      showToast(`Nueva ubicación guardada: ${entity.nombre}`, 'success');
+      if (active && active.type === type && active.entity.id === entity.id) fillLocation(entity);
+    } else {
+      [entity.lat, entity.lng] = prev;
+      e.target.setLatLng(prev);
     }
   });
 
-  marker._canal = canal;
-  marker._entityType = 'canal';
   return marker;
 }
 
-/** Crea el marcador de un Box Culvert — ícono distinto al del canal */
-function createBoxculvertMarker(bc) {
-  const estadoClass = getEstadoClass(bc.estado);
-  const customColor = bc.color || null;
-  const colorStyle  = customColor ? `background:${customColor}!important;` : '';
-
-  const icon = L.divIcon({
-    className: '',
-    html: `<div class="bc-marker ${estadoClass}" data-id="${bc.id}" style="${colorStyle}">
-             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-               <path d="M2 20h20"/>
-               <path d="M4 20v-6a3 3 0 013-3h10a3 3 0 013 3v6"/>
-               <path d="M9 20v-5M14 20v-5"/>
-             </svg>
-           </div>`,
-    iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -34]
-  });
-
-  const marker = L.marker([bc.lat, bc.lng], { icon, draggable: isAdmin });
-
-  marker.bindTooltip(
-    `<strong>${bc.nombre}</strong><br/><span style="color:#6b7c99;font-size:10px">Box Culvert #${bc.id} · ${bc.estado}</span>`,
-    { className: 'canal-tooltip', direction: 'top', offset: [0, -8] }
-  );
-
-  marker.on('click', (e) => {
-    if (drawMode) return;
-    e.originalEvent.stopPropagation();
-    selectMarker(marker, bc, 'boxculvert');
-  });
-
-  marker.on('dragend', async (e) => {
-    const newLatLng = e.target.getLatLng();
-    const idx = boxculverts.findIndex(c => c.id === bc.id);
-    if (idx !== -1) {
-      boxculverts[idx].lat = parseFloat(newLatLng.lat.toFixed(6));
-      boxculverts[idx].lng = parseFloat(newLatLng.lng.toFixed(6));
-      bc.lat = boxculverts[idx].lat;
-      bc.lng = boxculverts[idx].lng;
-      await saveBoxculvert(boxculverts[idx]);
-      if (activeEntityType === 'boxculvert' && activeCanal?.id === bc.id) {
-        document.getElementById('p-coords').textContent = `${bc.lat.toFixed(5)}, ${bc.lng.toFixed(5)}`;
-      }
-      showToast(`Posición de ${bc.nombre} actualizada`, 'success');
-    }
-  });
-
-  marker._canal = bc;
-  marker._entityType = 'boxculvert';
-  return marker;
+function refreshActiveMarker() {
+  document.querySelectorAll('.canal-marker.active, .bc-marker.active').forEach(el => el.classList.remove('active'));
+  if (!active) return;
+  markerIndex.get(`${active.type}:${active.entity.id}`)?.getElement()?.firstElementChild?.classList.add('active');
 }
 
-/** Dibuja todos los marcadores de box culverts en su propia capa */
-function renderBoxculverts() {
-  if (!bcMarkersLayer) return;
-  bcMarkersLayer.clearLayers();
-  boxculverts.forEach(bc => {
-    createBoxculvertMarker(bc).addTo(bcMarkersLayer);
+/* ── Capas ────────────────────────────────────────────────── */
+function applyLayerVisibility() {
+  [[visible.puntos, canalLayer], [visible.lineas, linesLayer], [visible.boxculverts, bcLayer]].forEach(([on, layer]) => {
+    if (on && !map.hasLayer(layer)) map.addLayer(layer);
+    if (!on && map.hasLayer(layer)) map.removeLayer(layer);
+  });
+  $('toggle-puntos').setAttribute('aria-pressed', String(visible.puntos));
+  $('toggle-lineas').setAttribute('aria-pressed', String(visible.lineas));
+  $('toggle-boxculverts').setAttribute('aria-pressed', String(visible.boxculverts));
+  const anyOn = visible.puntos || visible.lineas || visible.boxculverts;
+  $('toggle-all').textContent = anyOn ? 'Ocultar todo' : 'Mostrar todo';
+  refreshActiveMarker();
+}
+
+function initSide() {
+  const bind = (id, key, label) => {
+    $(id).addEventListener('click', () => {
+      visible[key] = !visible[key];
+      applyLayerVisibility();
+      showToast(`${label}: ${visible[key] ? 'visibles' : 'ocultos'}`);
+    });
+  };
+  bind('toggle-puntos', 'puntos', 'Puntos de canales');
+  bind('toggle-lineas', 'lineas', 'Trazados');
+  bind('toggle-boxculverts', 'boxculverts', 'Box culverts');
+
+  $('toggle-all').addEventListener('click', () => {
+    const anyOn = visible.puntos || visible.lineas || visible.boxculverts;
+    visible.puntos = visible.lineas = visible.boxculverts = !anyOn;
+    applyLayerVisibility();
+  });
+
+  document.querySelectorAll('#basemaps button').forEach(b => {
+    b.addEventListener('click', () => setBasemap(b.dataset.base));
+  });
+
+  const side = $('side');
+  const toggle = $('side-toggle');
+  const setCollapsed = (c) => {
+    side.classList.toggle('is-collapsed', c);
+    toggle.setAttribute('aria-expanded', String(!c));
+  };
+  setCollapsed(store.get('side-collapsed', isNarrow()));
+  toggle.addEventListener('click', () => {
+    const c = !side.classList.contains('is-collapsed');
+    setCollapsed(c);
+    store.set('side-collapsed', c);
   });
 }
 
-function selectMarker(marker, canal, type = 'canal') {
-  if (activeMarker && activeMarker !== marker) {
-    getMarkerEl(activeMarker)?.classList.remove('active');
-  }
-  getMarkerEl(marker)?.classList.add('active');
-  activeMarker = marker;
-  activeCanal  = canal;
-  activeEntityType = type;
-  map.panTo([canal.lat, canal.lng], { animate: true, duration: 0.5 });
-  populatePanel(canal, type);
-  openPanel();
+function updateCounts() {
+  $('count-canales').textContent  = filteredCanales.length;
+  $('count-trazados').textContent = filteredCanales.filter(hasTrazado).length;
+  $('count-bc').textContent       = filteredBoxculverts.length;
+
+  $('stat-total').textContent  = canales.length.toLocaleString('es-CO');
+  $('stat-bc').textContent     = boxculverts.length.toLocaleString('es-CO');
+  $('stat-lineas').textContent = canales.filter(hasTrazado).length.toLocaleString('es-CO');
+
+  const totalM = canales.reduce((sum, c) => {
+    const m = parseLongitudM(c.longitud);
+    return Number.isFinite(m) ? sum + m : sum;
+  }, 0);
+  $('stat-km').textContent = `${(totalM / 1000).toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
 }
 
-/* ─────────────────────────────────────────────────────────────
-   PANEL LATERAL
-   ───────────────────────────────────────────────────────────── */
-function populatePanel(canal, type = 'canal') {
-  const estadoClass = getEstadoClass(canal.estado);
-  const esBoxculvert = type === 'boxculvert';
-
-  document.getElementById('p-badge').textContent     = esBoxculvert ? `BOX CULVERT #${canal.id}` : `CANAL #${canal.id}`;
-  document.getElementById('p-name').textContent      = canal.nombre;
-  document.getElementById('p-cuenca').textContent    = `Cuenca ${canal.cuenca}`;
-  document.getElementById('p-localidad').textContent = `${canal.localidad} – ${canal.localidadNombre}`;
-  document.getElementById('p-barrio').textContent    = canal.barrio || '—';
-  document.getElementById('p-longitud').textContent  = canal.longitud || '—';
-  document.getElementById('p-revestimiento').textContent = canal.revestimiento || '—';
-  document.getElementById('p-seccion').textContent   = canal.seccion || '—';
-  document.getElementById('p-tramo').textContent     = `${canal.inicio || '—'} → ${canal.final || '—'}`;
-  document.getElementById('p-disenios').textContent  = canal.disenios || '—';
-  document.getElementById('p-riesgo').textContent    = canal.riesgo || '—';
-  document.getElementById('p-coords').textContent    = `${canal.lat?.toFixed(5)}, ${canal.lng?.toFixed(5)}`;
-
-  // Etapa
-  const etapaBadge = document.getElementById('p-etapa-badge');
-  if (etapaBadge) {
-    const etapa = canal.etapa || 'Diagnóstico';
-    etapaBadge.textContent = etapa;
-    etapaBadge.dataset.etapa = etapa;
-  }
-
-  // Beneficiarios
-  const beneficiariosEl = document.getElementById('p-beneficiarios');
-  if (beneficiariosEl) {
-    const n = Number.isFinite(canal.beneficiarios) ? canal.beneficiarios : (parseInt(canal.beneficiarios) || 0);
-    beneficiariosEl.textContent = n > 0 ? `👤 ${n.toLocaleString('es-CO')}` : '—';
-  }
-
-  // Contador de comentarios en el botón "Saber más"
-  const comentariosCount = document.getElementById('p-comentarios-count');
-  if (comentariosCount) {
-    const total = Array.isArray(canal.comentarios) ? canal.comentarios.length : 0;
-    if (total > 0) { comentariosCount.style.display = 'inline-block'; comentariosCount.textContent = total; }
-    else           { comentariosCount.style.display = 'none'; }
-  }
-
-  const dot   = document.getElementById('p-estado-dot');
-  const label = document.getElementById('p-estado-label');
-  dot.className     = `estado-dot ${estadoClass}`;
-  label.textContent = canal.estado;
-  label.style.color = getEstadoColor(canal.estado);
-
-  // Trazado — no aplica a Box Culverts (son estructuras puntuales)
-  const trazadoSection  = document.getElementById('p-trazado-section');
-  const trazadoInfo     = document.getElementById('p-trazado-info');
-  const deleteTrazadoBtn= document.getElementById('p-btn-delete-trazado');
-  const drawBtnEl        = document.getElementById('p-btn-draw');
-
-  if (esBoxculvert) {
-    if (trazadoSection) trazadoSection.style.display = 'none';
-    if (drawBtnEl)       drawBtnEl.style.display      = 'none';
-  } else {
-    if (trazadoSection) trazadoSection.style.display = '';
-    if (drawBtnEl)       drawBtnEl.style.display      = '';
-    if (canal.trazado && canal.trazado.length >= 2) {
-      trazadoInfo.textContent = `${canal.trazado.length} puntos registrados`;
-      trazadoInfo.className   = 'trazado-info has-trazado';
-      if (deleteTrazadoBtn) { deleteTrazadoBtn.style.display = 'inline-flex'; deleteTrazadoBtn.disabled = !isAdmin; }
-    } else {
-      trazadoInfo.textContent = 'Sin trazado registrado';
-      trazadoInfo.className   = 'trazado-info';
-      if (deleteTrazadoBtn) deleteTrazadoBtn.style.display = 'none';
-    }
-  }
-
-  // Color
-  const colorInput = document.getElementById('p-color-input');
-  if (colorInput) {
-    colorInput.value    = canal.color || getEstadoColor(canal.estado);
-    colorInput.disabled = !isAdmin;
-  }
-
-  // ─── Multimedia desde links ───
-  const videos  = Array.isArray(canal.videos) ? canal.videos.filter(v => v) : [];
-  const plano   = canal.plano   || null;
-  const ficha   = canal.ficha   || null;
-  const informe = canal.informe || null;
-  const fotos   = Array.isArray(canal.fotos)  ? canal.fotos.filter(f => f)  : [];
-
-  const videoBtn      = document.getElementById('p-btn-video');
-  const extraVideosSec= document.getElementById('p-extra-videos-section');
-  const planoBtn      = document.getElementById('p-btn-plano');
-  const fichaBtn      = document.getElementById('p-btn-ficha');
-  const informeBtn    = document.getElementById('p-btn-informe');
-  const fotosSection  = document.getElementById('p-fotos-section');
-  const fotosContainer= document.getElementById('p-fotos-container');
-
-  // Videos
-  if (videos.length > 0) {
-    videoBtn.style.display = 'inline-flex';
-    videoBtn.onclick = () => openLightbox('video', videos[0], `Video 1 — ${canal.nombre}`);
-    // Videos extra
-    if (extraVideosSec) {
-      extraVideosSec.innerHTML = videos.slice(1).map((url, i) =>
-        `<button class="media-btn media-btn--video" style="margin-top:4px;" onclick="openLightbox('video','${url.replace(/'/g,"\\'")}','Video ${i+2} — ${canal.nombre.replace(/'/g,"\\'")}')">
-           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-           Video ${i+2}
-         </button>`
-      ).join('');
-    }
-  } else {
-    videoBtn.style.display = 'none';
-    if (extraVideosSec) extraVideosSec.innerHTML = '';
-  }
-
-  // Plano
-  if (planoBtn) {
-    if (plano) {
-      planoBtn.style.display = 'inline-flex';
-      planoBtn.onclick = () => openLightbox('pdf', plano, `Plano — ${canal.nombre}`);
-    } else { planoBtn.style.display = 'none'; }
-  }
-
-  // Ficha
-  if (fichaBtn) {
-    if (ficha) {
-      fichaBtn.style.display = 'inline-flex';
-      fichaBtn.onclick = () => openLightbox('pdf', ficha, `Ficha Técnica — ${canal.nombre}`);
-    } else { fichaBtn.style.display = 'none'; }
-  }
-
-  // Informe
-  if (informeBtn) {
-    if (informe) {
-      informeBtn.style.display = 'inline-flex';
-      informeBtn.onclick = () => openLightbox('pdf', informe, `Informe — ${canal.nombre}`);
-    } else { informeBtn.style.display = 'none'; }
-  }
-
-  // Fotos
-  if (fotosSection && fotosContainer) {
-    if (fotos.length > 0) {
-      fotosSection.style.display = 'block';
-      fotosContainer.innerHTML = fotos.map((url, i) =>
-        `<img src="${url}" class="panel__foto foto-thumb-link" alt="foto ${i+1}" data-index="${i}"
-              style="cursor:pointer;" onerror="this.style.opacity='0.3';this.title='Link no válido'" />`
-      ).join('');
-      fotosContainer.querySelectorAll('.panel__foto').forEach((img, i) => {
-        img.addEventListener('click', () => openLightboxGallery(fotos, i, canal.nombre));
-      });
-    } else {
-      fotosSection.style.display = 'none';
-      fotosContainer.innerHTML   = '';
-    }
-  }
-
-  updatePanelButtons();
-}
-
-function openPanel()  { document.getElementById('panel').classList.add('open'); }
-function closePanel() { document.getElementById('panel').classList.remove('open'); }
-
-function updatePanelButtons() {
-  const editBtn         = document.getElementById('p-btn-edit');
-  const deleteBtn       = document.getElementById('p-btn-delete');
-  const drawBtn         = document.getElementById('p-btn-draw');
-  const deleteTrazadoBtn= document.getElementById('p-btn-delete-trazado');
-  const colorInput      = document.getElementById('p-color-input');
-
-  if (editBtn)          editBtn.disabled          = !isAdmin;
-  if (deleteBtn)        deleteBtn.disabled        = !isAdmin;
-  if (drawBtn)          drawBtn.disabled          = !isAdmin;
-  if (colorInput)       colorInput.disabled       = !isAdmin;
-}
-
-document.getElementById('panel-close').addEventListener('click', () => {
-  if (activeMarker) {
-    getMarkerEl(activeMarker)?.classList.remove('active');
-    activeMarker = null;
-  }
-  activeCanal = null;
-  activeEntityType = 'canal';
-  closePanel();
-});
-
-/* ─────────────────────────────────────────────────────────────
-   FILTROS
-   ───────────────────────────────────────────────────────────── */
-function initFilters() {
-  document.getElementById('filter-localidad').addEventListener('change', applyFilters);
-  document.getElementById('filter-estado').addEventListener('change', applyFilters);
-  document.getElementById('btn-reset').addEventListener('click', () => {
-    document.getElementById('filter-localidad').value = '';
-    document.getElementById('filter-estado').value    = '';
-    applyFilters();
+function renderLegend() {
+  const list = $('legend');
+  // Conteo con todos los filtros excepto el de estado, para que el número sirva al filtrar.
+  const pool = [...canales.filter(matchesBase), ...boxculverts.filter(matchesBase)];
+  list.innerHTML = ESTADOS.map(e => {
+    const n = pool.filter(x => x.estado === e.key).length;
+    const cls = filters.estado === e.key ? ' is-active' : (filters.estado ? ' is-dim' : '');
+    return `<li><button type="button" class="legend__item${cls}" data-estado="${e.key}" aria-pressed="${filters.estado === e.key}">
+      <span class="legend__swatch" style="background:${e.color}"></span>
+      <span>${e.key}</span>
+      <span class="legend__count">${n}</span>
+    </button></li>`;
+  }).join('');
+  list.querySelectorAll('.legend__item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const v = btn.dataset.estado;
+      $('filter-estado').value = filters.estado === v ? '' : v;
+      applyFilters();
+    });
   });
+}
+
+/* ── Filtros y búsqueda ───────────────────────────────────── */
+function matchesQuery(e) {
+  if (!filters.query) return true;
+  const q = normalize(filters.query);
+  return [e.nombre, e.barrio, e.cuenca, e.id].some(v => normalize(v).includes(q));
+}
+
+function matchesBase(e) {
+  const okL = !filters.localidad || Number(e.localidad) === Number(filters.localidad);
+  return okL && matchesQuery(e);
 }
 
 function applyFilters() {
-  const localidadVal = document.getElementById('filter-localidad').value;
-  const estadoVal    = document.getElementById('filter-estado').value;
+  filters.localidad = $('filter-localidad').value;
+  filters.estado    = $('filter-estado').value;
+  $('filter-localidad').classList.toggle('is-set', !!filters.localidad);
+  $('filter-estado').classList.toggle('is-set', !!filters.estado);
 
-  filteredCanales = canales.filter(c => {
-    const matchL = !localidadVal || c.localidad === parseInt(localidadVal);
-    const matchE = !estadoVal    || c.estado === estadoVal;
-    return matchL && matchE;
-  });
+  const ok = (e) => matchesBase(e) && (!filters.estado || e.estado === filters.estado);
+  filteredCanales     = canales.filter(ok);
+  filteredBoxculverts = boxculverts.filter(ok);
 
-  if (activeMarker && activeMarker._entityType !== 'boxculvert') {
-    const id = activeMarker._canal?.id;
-    if (!filteredCanales.find(c => c.id === id)) {
-      closePanel(); activeMarker = null; activeCanal = null;
-    }
+  if (active) {
+    const list = active.type === 'boxculvert' ? filteredBoxculverts : filteredCanales;
+    if (!list.includes(active.entity)) clearSelection();
   }
 
-  renderAll(canales, filteredCanales);
+  render();
 }
 
-/* ─────────────────────────────────────────────────────────────
-   LAYER TOGGLES
-   ───────────────────────────────────────────────────────────── */
-function initLayerToggles() {
-  document.getElementById('toggle-puntos').addEventListener('click', () => {
-    showPuntos = !showPuntos;
-    document.getElementById('toggle-puntos').classList.toggle('active', showPuntos);
-    applyLayerVisibility();
-  });
-  document.getElementById('toggle-lineas').addEventListener('click', () => {
-    showLineas = !showLineas;
-    document.getElementById('toggle-lineas').classList.toggle('active', showLineas);
-    applyLayerVisibility();
+function initFilters() {
+  $('filter-localidad').addEventListener('change', applyFilters);
+  $('filter-estado').addEventListener('change', applyFilters);
+  $('btn-reset').addEventListener('click', () => {
+    $('filter-localidad').value = '';
+    $('filter-estado').value = '';
+    $('canal-search').value = '';
+    filters.query = '';
+    $('search-clear').hidden = true;
+    renderSearchResults();
+    applyFilters();
   });
 }
 
-function applyLayerVisibility() {
-  if (showPuntos) { if (!map.hasLayer(markersLayer)) map.addLayer(markersLayer); }
-  else            { if (map.hasLayer(markersLayer))  map.removeLayer(markersLayer); }
-  if (showLineas) { if (!map.hasLayer(linesLayer))   map.addLayer(linesLayer); }
-  else            { if (map.hasLayer(linesLayer))    map.removeLayer(linesLayer); }
-}
+let resultCursor = -1;
 
-/* ─────────────────────────────────────────────────────────────
-   CRUD — MODAL
-   ───────────────────────────────────────────────────────────── */
-function initCRUD() {
-  document.getElementById('btn-add-canal').addEventListener('click', () => {
-    if (!isAdmin) { showToast('🔒 Modo solo lectura. Active el modo admin para continuar.', 'warn'); return; }
-    startPickPointMode('canal');
-  });
+function initSearch() {
+  const input = $('canal-search');
+  const clear = $('search-clear');
+  const box = $('search-box');
 
-  const btnAddBc = document.getElementById('btn-add-boxculvert');
-  if (btnAddBc) {
-    btnAddBc.addEventListener('click', () => {
-      if (!isAdmin) { showToast('🔒 Modo solo lectura. Active el modo admin para continuar.', 'warn'); return; }
-      startPickPointMode('boxculvert');
-    });
-  }
-
-  document.getElementById('p-btn-edit').addEventListener('click', () => {
-    if (!isAdmin) { showToast('🔒 Modo solo lectura. Active el modo admin para continuar.', 'warn'); return; }
-    if (activeCanal) openModal(activeCanal, undefined, undefined, activeEntityType);
-  });
-
-  document.getElementById('p-btn-draw').addEventListener('click', () => {
-    if (!isAdmin) { showToast('🔒 Modo solo lectura. Active el modo admin para continuar.', 'warn'); return; }
-    if (activeCanal && activeEntityType === 'canal') startDrawMode(activeCanal);
-  });
-
-  document.getElementById('p-btn-delete').addEventListener('click', () => {
-    if (!isAdmin) { showToast('🔒 Modo solo lectura. Active el modo admin para continuar.', 'warn'); return; }
-    if (activeCanal) openConfirmDelete(activeCanal, activeEntityType);
-  });
-
-  document.getElementById('p-btn-delete-trazado').addEventListener('click', async () => {
-    if (!isAdmin || !activeCanal || activeEntityType !== 'canal') return;
-    const idx = canales.findIndex(c => c.id === activeCanal.id);
-    if (idx !== -1) {
-      canales[idx].trazado = null;
-      activeCanal.trazado  = null;
-      await saveCanal(canales[idx]);
+  let t = null;
+  input.addEventListener('input', () => {
+    clear.hidden = !input.value;
+    clearTimeout(t);
+    t = setTimeout(() => {
+      filters.query = input.value.trim();
       applyFilters();
-      populatePanel(activeCanal, 'canal');
-      showToast(`Trazado de ${activeCanal.nombre} eliminado`, 'info');
+      renderSearchResults();
+    }, 120);
+  });
+
+  input.addEventListener('focus', () => { if (filters.query) renderSearchResults(); });
+
+  input.addEventListener('keydown', (e) => {
+    const items = [...document.querySelectorAll('#search-results .result')];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!items.length) return;
+      e.preventDefault();
+      resultCursor = (resultCursor + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items.forEach((it, i) => it.classList.toggle('is-active', i === resultCursor));
+      items[resultCursor].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      const target = items[resultCursor] || items[0];
+      if (target) { e.preventDefault(); target.click(); }
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (input.value) clear.click(); else input.blur();
     }
   });
 
-  document.getElementById('p-color-input').addEventListener('input', async (e) => {
-    if (!isAdmin || !activeCanal) return;
-    if (activeEntityType === 'boxculvert') {
-      const idx = boxculverts.findIndex(c => c.id === activeCanal.id);
-      if (idx !== -1) {
-        boxculverts[idx].color = e.target.value;
-        activeCanal.color      = e.target.value;
-        await saveBoxculvert(boxculverts[idx]);
-        renderBoxculverts();
-        setTimeout(() => {
-          bcMarkersLayer.eachLayer(marker => {
-            if (marker._canal?.id === activeCanal.id) activeMarker = marker;
-          });
-        }, 50);
-      }
+  clear.addEventListener('click', () => {
+    input.value = '';
+    filters.query = '';
+    clear.hidden = true;
+    applyFilters();
+    renderSearchResults();
+    input.focus();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!box.contains(e.target)) $('search-results').classList.remove('open');
+  });
+}
+
+function renderSearchResults() {
+  const box = $('search-results');
+  resultCursor = -1;
+  if (!filters.query) { box.classList.remove('open'); box.innerHTML = ''; return; }
+
+  const results = [
+    ...filteredCanales.map(e => ({ type: 'canal', e })),
+    ...filteredBoxculverts.map(e => ({ type: 'boxculvert', e }))
+  ].sort((a, b) => String(a.e.nombre).localeCompare(String(b.e.nombre), 'es'));
+
+  if (!results.length) {
+    box.innerHTML = `<div class="results__empty">Sin resultados para «${escapeHtml(filters.query)}» con los filtros actuales.</div>`;
+    box.classList.add('open');
+    return;
+  }
+
+  const MAX = 8;
+  const shown = results.slice(0, MAX);
+  box.innerHTML = shown.map(({ type, e }, i) => `
+    <button type="button" class="result" role="option" data-i="${i}">
+      <span class="sym ${type === 'boxculvert' ? 'sym--box' : 'sym--point'}" style="background:${escapeHtml(entityColor(e))}"></span>
+      <span><span class="result__name">${escapeHtml(e.nombre)}</span><span class="result__meta">${escapeHtml(e.barrio || '—')} · Cuenca ${escapeHtml(e.cuenca || '—')}</span></span>
+      <span class="result__type">${TYPE[type].label}</span>
+    </button>`).join('') +
+    (results.length > MAX ? `<div class="results__more">${results.length - MAX} resultado(s) más visibles en el mapa</div>` : '');
+  box.classList.add('open');
+
+  box.querySelectorAll('.result').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const { type, e } = shown[Number(btn.dataset.i)];
+      map.setView([e.lat, e.lng], Math.max(map.getZoom(), 16), { animate: false });
+      selectEntity(type, e);
+      box.classList.remove('open');
+    });
+  });
+}
+
+/* ── Selección y ficha ────────────────────────────────────── */
+function selectEntity(type, entity, pan = true) {
+  active = { type, entity };
+  refreshActiveMarker();
+  populatePanel(type, entity);
+  openPanel();
+  if (pan) panToVisible([entity.lat, entity.lng]);
+}
+
+/** Centra el punto en la parte del mapa que no tapa la ficha. */
+function panToVisible(latlng) {
+  const pt = map.latLngToContainerPoint(latlng);
+  const size = map.getSize();
+  const target = isNarrow()
+    ? L.point(size.x / 2, size.y * 0.22)
+    : L.point((size.x - $('panel').offsetWidth) / 2, size.y / 2);
+  map.panBy(pt.subtract(target), { animate: true, duration: 0.4 });
+}
+
+function clearSelection() {
+  active = null;
+  refreshActiveMarker();
+  closePanel();
+}
+
+function openPanel() {
+  $('panel').classList.add('open');
+  $('panel').setAttribute('aria-hidden', 'false');
+}
+function closePanel() {
+  $('panel').classList.remove('open');
+  $('panel').setAttribute('aria-hidden', 'true');
+}
+
+function fillLocation(e) {
+  $('p-coords').textContent = `${Number(e.lat).toFixed(6)}, ${Number(e.lng).toFixed(6)}`;
+  $('p-btn-gmaps').href = `https://www.google.com/maps?q=${e.lat},${e.lng}`;
+}
+
+function populatePanel(type, e) {
+  const esBc = type === 'boxculvert';
+
+  $('p-badge').textContent  = `${TYPE[type].label} ${e.id}`;
+  const cuenca = e.cuenca && e.cuenca !== '—' ? e.cuenca : '';
+  $('p-cuenca').textContent = cuenca ? `Cuenca ${cuenca}` : 'Sin cuenca asignada';
+  $('p-name').textContent   = e.nombre || '—';
+
+  const est = estadoInfo(e.estado);
+  $('p-estado-pill').className = `pill ${est ? est.cls : ''}`;
+  $('p-estado-dot').className  = `estado-dot ${est ? est.cls : ''}`;
+  $('p-estado-label').textContent = e.estado || 'Sin estado';
+  $('p-etapa-badge').textContent  = e.etapa || 'Diagnóstico';
+
+  const loc = e.localidad ? `${e.localidad} · ${e.localidadNombre || LOCALIDAD_NAMES[e.localidad] || ''}` : '—';
+  $('p-localidad').textContent     = loc;
+  $('p-barrio').textContent        = e.barrio || '—';
+  $('p-longitud').textContent      = e.longitud || '—';
+  $('p-tramo').textContent         = `${e.inicio || '—'} → ${e.final || '—'}`;
+  $('p-seccion').textContent       = e.seccion || '—';
+  $('p-revestimiento').textContent = e.revestimiento || '—';
+  $('p-disenios').textContent      = e.disenios || '—';
+  $('p-riesgo').textContent        = e.riesgo || '—';
+  const ben = toInt(e.beneficiarios);
+  $('p-beneficiarios').textContent = ben > 0 ? `${ben.toLocaleString('es-CO')} personas` : '—';
+
+  // El trazado solo aplica a canales
+  $('p-trazado-section').hidden = esBc;
+  $('p-btn-draw').hidden = esBc;
+  const line = hasTrazado(e);
+  $('p-trazado-info').textContent = line ? `${e.trazado.length} vértices · ${lineLengthText(e.trazado)}` : 'Sin trazado registrado';
+  $('p-btn-delete-trazado').hidden = !line;
+
+  renderDocs(e);
+  renderPhotos(e);
+
+  const n = Array.isArray(e.comentarios) ? e.comentarios.length : 0;
+  $('p-comentarios-count').hidden = n === 0;
+  $('p-comentarios-count').textContent = n;
+  $('p-comentarios-lbl').textContent = n ? 'Ver notas' : (isAdmin ? 'Agregar una nota' : 'Sin notas registradas');
+
+  fillLocation(e);
+  $('p-color-input').value = entityColor(e);
+
+  $('panel').querySelector('.panel__body').scrollTop = 0;
+}
+
+function lineLengthText(points) {
+  let m = 0;
+  for (let i = 1; i < points.length; i++) m += L.latLng(points[i - 1]).distanceTo(L.latLng(points[i]));
+  return m >= 1000
+    ? `${(m / 1000).toLocaleString('es-CO', { maximumFractionDigits: 2 })} km medidos`
+    : `${Math.round(m).toLocaleString('es-CO')} m medidos`;
+}
+
+function renderDocs(e) {
+  const items = [];
+  const videos = (e.videos || []).map(safeUrl).filter(Boolean);
+  videos.forEach((url, i) => items.push({ kind: 'video', icon: 'i-play', label: videos.length > 1 ? `Video ${i + 1}` : 'Video', url }));
+  [['plano', 'Plano'], ['ficha', 'Ficha técnica'], ['informe', 'Informe']].forEach(([k, label]) => {
+    const url = safeUrl(e[k]);
+    if (url) items.push({ kind: 'pdf', icon: 'i-file', label, url });
+  });
+
+  const list = $('p-docs');
+  if (!items.length) {
+    list.innerHTML = '<li class="docs__empty">Sin documentos adjuntos.</li>';
+    return;
+  }
+  list.innerHTML = items.map((d, i) => `
+    <li><button type="button" class="doc" data-i="${i}">
+      <svg class="ico"><use href="#${d.icon}"/></svg>
+      <span class="doc__name">${d.label}</span>
+      <span class="doc__src">${escapeHtml(hostOf(d.url))}</span>
+    </button></li>`).join('');
+  list.querySelectorAll('.doc').forEach(btn => {
+    const d = items[Number(btn.dataset.i)];
+    btn.addEventListener('click', () => openViewer(d.kind, d.url, `${d.label} · ${e.nombre}`));
+  });
+}
+
+function renderPhotos(e) {
+  const fotos = (e.fotos || []).map(safeUrl).filter(Boolean);
+  $('p-fotos-section').hidden = fotos.length === 0;
+  $('p-fotos-count').textContent = fotos.length ? `(${fotos.length})` : '';
+  const box = $('p-fotos-container');
+  box.innerHTML = fotos.map((url, i) =>
+    `<button type="button" data-i="${i}" aria-label="Ver foto ${i + 1}"><img src="${escapeHtml(url)}" alt="" loading="lazy" /></button>`
+  ).join('');
+  box.querySelectorAll('img').forEach(img => img.addEventListener('error', () => { img.classList.add('is-broken'); img.title = 'No se pudo cargar la imagen'; }));
+  box.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('click', () => openGallery(fotos, Number(btn.dataset.i), e.nombre));
+  });
+}
+
+function initPanel() {
+  $('panel-close').addEventListener('click', clearSelection);
+
+  $('p-btn-copy').addEventListener('click', async () => {
+    const text = $('p-coords').textContent;
+    try { await navigator.clipboard.writeText(text); showToast('Coordenadas copiadas'); }
+    catch { showToast(text); }
+  });
+}
+
+/* ── Crear, editar, eliminar ─────────────────────────────── */
+function requireAdmin() {
+  if (isAdmin) return true;
+  showToast('Ingrese con su usuario para editar.', 'warn');
+  return false;
+}
+
+function initCRUD() {
+  $('btn-add-canal').addEventListener('click', () => { if (requireAdmin()) startPickPoint('canal'); });
+  $('btn-add-boxculvert').addEventListener('click', () => { if (requireAdmin()) startPickPoint('boxculvert'); });
+  $('pick-cancel').addEventListener('click', () => cancelPickPoint(true));
+
+  $('p-btn-edit').addEventListener('click', () => { if (requireAdmin() && active) openModal(active.entity, active.type); });
+  $('p-btn-draw').addEventListener('click', () => { if (requireAdmin() && active?.type === 'canal') startDrawMode(active.entity); });
+  $('p-btn-delete').addEventListener('click', () => { if (requireAdmin() && active) openConfirmDelete(active.type, active.entity); });
+
+  $('p-btn-delete-trazado').addEventListener('click', async () => {
+    if (!requireAdmin() || active?.type !== 'canal') return;
+    const c = active.entity;
+    const prev = c.trazado;
+    c.trazado = null;
+    if (await saveEntity('canal', c)) {
+      applyFilters();
+      populatePanel('canal', c);
+      showToast(`Trazado eliminado: ${c.nombre}`);
     } else {
-      const idx = canales.findIndex(c => c.id === activeCanal.id);
-      if (idx !== -1) {
-        canales[idx].color  = e.target.value;
-        activeCanal.color   = e.target.value;
-        await saveCanal(canales[idx]);
-        applyFilters();
-        setTimeout(() => {
-          markersLayer.eachLayer(marker => {
-            if (marker._canal?.id === activeCanal.id) activeMarker = marker;
-          });
-        }, 50);
-      }
+      c.trazado = prev;
     }
   });
 
-  document.getElementById('modal-cancel').addEventListener('click', closeModal);
-  document.getElementById('modal-close').addEventListener('click', closeModal);
-  document.getElementById('modal-overlay').addEventListener('click', (e) => {
-    if (e.target === document.getElementById('modal-overlay')) closeModal();
+  let colorTimer = null;
+  $('p-color-input').addEventListener('input', (ev) => {
+    if (!isAdmin || !active) return;
+    const { type, entity } = active;
+    entity.color = ev.target.value;
+    render();
+    clearTimeout(colorTimer);
+    colorTimer = setTimeout(() => saveEntity(type, entity), 400);
+  });
+  $('p-color-reset').addEventListener('click', async () => {
+    if (!isAdmin || !active) return;
+    const { type, entity } = active;
+    entity.color = null;
+    render();
+    $('p-color-input').value = entityColor(entity);
+    await saveEntity(type, entity);
   });
 
-  document.getElementById('modal-save').addEventListener('click', saveModal);
+  $('modal-cancel').addEventListener('click', closeModal);
+  $('modal-close').addEventListener('click', closeModal);
+  $('modal-save').addEventListener('click', saveModal);
+  $('modal-overlay').addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) closeModal(); });
 
-  document.getElementById('confirm-cancel').addEventListener('click', () => {
-    document.getElementById('confirm-overlay').classList.remove('open');
-  });
-  document.getElementById('confirm-overlay').addEventListener('click', (e) => {
-    if (e.target === document.getElementById('confirm-overlay'))
-      document.getElementById('confirm-overlay').classList.remove('open');
-  });
+  $('confirm-cancel').addEventListener('click', () => $('confirm-overlay').classList.remove('open'));
+  $('confirm-overlay').addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove('open'); });
+
+  $('btn-add-video').addEventListener('click', () => addLinkRow('videos-group'));
+  $('btn-add-foto').addEventListener('click', () => addLinkRow('fotos-group'));
 }
 
-/* ─── Modal multimedia — links dinámicos ─── */
-function initModalMultimedia() {
-  document.getElementById('btn-add-video').addEventListener('click', () => addLinkRow('videos-group', 'URL del video'));
-  document.getElementById('btn-add-foto').addEventListener('click',  () => addLinkRow('fotos-group',  'URL de la foto'));
-}
-
-function addLinkRow(groupId, placeholder, value = '') {
-  const group = document.getElementById(groupId);
-  const row   = document.createElement('div');
+function addLinkRow(groupId, value = '') {
+  const row = document.createElement('div');
   row.className = 'link-row';
-  row.innerHTML = `
-    <input class="modal__input" type="url" placeholder="${placeholder}" value="${value}" />
-    <button class="link-remove-btn" title="Quitar">✕</button>
-  `;
-  row.querySelector('.link-remove-btn').addEventListener('click', () => row.remove());
-  group.appendChild(row);
+  row.innerHTML = `<input class="input" type="url" placeholder="https://" />
+    <button type="button" class="link-row__remove" title="Quitar" aria-label="Quitar enlace"><svg class="ico"><use href="#i-x"/></svg></button>`;
+  row.querySelector('input').value = value;
+  row.querySelector('button').addEventListener('click', () => row.remove());
+  $(groupId).appendChild(row);
 }
 
-function getLinksFromGroup(groupId) {
-  return [...document.querySelectorAll(`#${groupId} .link-row input`)]
-    .map(i => i.value.trim())
-    .filter(v => v.length > 0);
-}
+const getLinks = (groupId) => [...document.querySelectorAll(`#${groupId} input`)].map(i => i.value.trim()).filter(Boolean);
 
-function clearLinkGroup(groupId) {
-  document.getElementById(groupId).innerHTML = '';
-}
+const FORM_FIELDS = ['id', 'nombre', 'cuenca', 'localidad', 'barrio', 'longitud', 'inicio', 'final',
+  'seccion', 'revestimiento', 'disenios', 'riesgo', 'estado', 'lat', 'lng', 'etapa', 'beneficiarios',
+  'plano', 'ficha', 'informe'];
 
-function openModal(canal, presetLat, presetLng, type = 'canal') {
+function openModal(entity, type = 'canal', presetLat, presetLng) {
   if (!isAdmin) return;
-  editingId   = canal ? canal.id : null;
-  editingType = type;
-  const isEdit= canal !== null;
-  const esBc  = type === 'boxculvert';
+  const isEdit = !!entity;
+  const esBc = type === 'boxculvert';
+  editing = { id: isEdit ? entity.id : null, type };
 
-  const idLabel = document.getElementById('f-id')?.closest('.modal__field')?.querySelector('.modal__label');
-  if (idLabel) idLabel.textContent = esBc ? 'ID Box Culvert *' : 'ID Canal *';
+  $('modal-title').textContent = isEdit
+    ? `Editar ${TYPE[type].label.toLowerCase()} · ${entity.nombre}`
+    : `Nuevo ${TYPE[type].label.toLowerCase()}`;
+  $('f-id-lbl').textContent = esBc ? 'ID del box culvert *' : 'ID del canal *';
+  $('modal-save').textContent = isEdit ? 'Guardar cambios' : 'Crear';
+  $('modal-error').textContent = '';
 
-  document.getElementById('modal-title').textContent = isEdit
-    ? `Editar — ${canal.nombre}`
-    : (esBc ? 'Nuevo Box Culvert' : 'Nuevo Canal');
-  document.getElementById('modal-error').textContent  = '';
-
-  const fields = ['id','nombre','cuenca','localidad','barrio','longitud','inicio','final',
-                  'seccion','revestimiento','disenios','riesgo','estado','lat','lng',
-                  'etapa','beneficiarios'];
-
-  fields.forEach(k => {
-    const el = document.getElementById(`f-${k}`);
-    if (!el) return;
-    el.value = '';
-    el.classList.remove('error');
-  });
-
-  // Limpiar grupos de links
-  clearLinkGroup('videos-group');
-  clearLinkGroup('fotos-group');
-  document.getElementById('f-plano').value   = '';
-  document.getElementById('f-ficha').value   = '';
-  document.getElementById('f-informe').value = '';
+  FORM_FIELDS.forEach(k => { const el = $(`f-${k}`); el.value = ''; el.classList.remove('error'); });
+  $('videos-group').innerHTML = '';
+  $('fotos-group').innerHTML = '';
 
   if (isEdit) {
-    document.getElementById('f-id').value           = canal.id;
-    document.getElementById('f-id').disabled        = true;
-    document.getElementById('f-nombre').value       = canal.nombre       || '';
-    document.getElementById('f-cuenca').value       = canal.cuenca       || '';
-    document.getElementById('f-localidad').value    = canal.localidad    || '';
-    document.getElementById('f-barrio').value       = canal.barrio       || '';
-    document.getElementById('f-longitud').value     = canal.longitud     || '';
-    document.getElementById('f-inicio').value       = canal.inicio       || '';
-    document.getElementById('f-final').value        = canal.final        || '';
-    document.getElementById('f-seccion').value      = canal.seccion      || '';
-    document.getElementById('f-revestimiento').value= canal.revestimiento|| '';
-    document.getElementById('f-disenios').value     = canal.disenios     || 'No';
-    document.getElementById('f-riesgo').value       = canal.riesgo       || '';
-    document.getElementById('f-estado').value       = canal.estado       || '';
-    document.getElementById('f-lat').value          = canal.lat          || '';
-    document.getElementById('f-lng').value          = canal.lng          || '';
-    document.getElementById('f-etapa').value        = canal.etapa        || 'Diagnóstico';
-    document.getElementById('f-beneficiarios').value= Number.isFinite(canal.beneficiarios) ? canal.beneficiarios : (canal.beneficiarios || 0);
-
-    // Rellenar multimedia
-    (canal.videos || []).forEach(url => addLinkRow('videos-group', 'URL del video', url));
-    document.getElementById('f-plano').value   = canal.plano   || '';
-    document.getElementById('f-ficha').value   = canal.ficha   || '';
-    document.getElementById('f-informe').value = canal.informe || '';
-    (canal.fotos || []).forEach(url  => addLinkRow('fotos-group',  'URL de la foto', url));
+    FORM_FIELDS.forEach(k => {
+      const v = entity[k];
+      $(`f-${k}`).value = (v === '—' || v === null || v === undefined) ? '' : v;
+    });
+    $('f-disenios').value = entity.disenios || 'No';
+    $('f-etapa').value = entity.etapa || 'Diagnóstico';
+    $('f-beneficiarios').value = toInt(entity.beneficiarios) || '';
+    $('f-id').disabled = true;
+    (entity.videos || []).forEach(u => addLinkRow('videos-group', u));
+    (entity.fotos || []).forEach(u => addLinkRow('fotos-group', u));
   } else {
-    document.getElementById('f-id').disabled   = false;
-    document.getElementById('f-disenios').value = 'No';
-    document.getElementById('f-etapa').value    = 'Diagnóstico';
-    document.getElementById('f-beneficiarios').value = '';
-    if (presetLat !== undefined && presetLng !== undefined) {
-      document.getElementById('f-lat').value = presetLat.toFixed(6);
-      document.getElementById('f-lng').value = presetLng.toFixed(6);
-      showToast(esBc ? '📍 Coordenadas capturadas del mapa (Box Culvert)' : '📍 Coordenadas capturadas del mapa', 'success');
+    $('f-id').disabled = false;
+    $('f-disenios').value = 'No';
+    $('f-etapa').value = 'Diagnóstico';
+    const ids = collection(type).map(e => Number(e.id)).filter(Number.isFinite);
+    $('f-id').value = ids.length ? Math.max(...ids) + 1 : 1;
+    if ($('filter-localidad').value) $('f-localidad').value = $('filter-localidad').value;
+    if (presetLat !== undefined) {
+      $('f-lat').value = presetLat.toFixed(6);
+      $('f-lng').value = presetLng.toFixed(6);
     }
-    // Un input vacío por defecto en videos y fotos
-    addLinkRow('videos-group', 'URL del video');
-    addLinkRow('fotos-group',  'URL de la foto');
   }
+  if (!$('videos-group').children.length) addLinkRow('videos-group');
+  if (!$('fotos-group').children.length) addLinkRow('fotos-group');
 
-  document.getElementById('modal-overlay').classList.add('open');
+  $('modal-overlay').classList.add('open');
+  $('modal').querySelector('.modal__body').scrollTop = 0;
+  setTimeout(() => $('f-nombre').focus(), 30);
 }
 
 function closeModal() {
-  document.getElementById('modal-overlay').classList.remove('open');
-  editingId   = null;
-  editingType = 'canal';
+  $('modal-overlay').classList.remove('open');
+  editing = { id: null, type: 'canal' };
 }
 
 async function saveModal() {
-  const err = document.getElementById('modal-error');
+  const err = $('modal-error');
   err.textContent = '';
+  const { type } = editing;
+  const list = collection(type);
+  const val = (k) => $(`f-${k}`).value.trim();
 
-  const type      = editingType || 'canal';
-  const esBc      = type === 'boxculvert';
-  const targetArr = esBc ? boxculverts : canales;
-  const entLabel  = esBc ? 'Box Culvert' : 'canal';
+  const id = parseInt(val('id'), 10);
+  const nombre = val('nombre');
+  const localidad = parseInt(val('localidad'), 10);
+  const estado = val('estado');
+  const lat = parseFloat(val('lat'));
+  const lng = parseFloat(val('lng'));
 
-  const id        = parseInt(document.getElementById('f-id').value);
-  const nombre    = document.getElementById('f-nombre').value.trim();
-  const localidad = parseInt(document.getElementById('f-localidad').value);
-  const estado    = document.getElementById('f-estado').value;
-  const lat       = parseFloat(document.getElementById('f-lat').value);
-  const lng       = parseFloat(document.getElementById('f-lng').value);
-
-  let hasError = false;
-  if (!id || isNaN(id))    { markError('f-id');        hasError = true; }
-  if (!nombre)             { markError('f-nombre');     hasError = true; }
-  if (!localidad)          { markError('f-localidad');  hasError = true; }
-  if (!estado)             { markError('f-estado');     hasError = true; }
-  if (isNaN(lat))          { markError('f-lat');        hasError = true; }
-  if (isNaN(lng))          { markError('f-lng');        hasError = true; }
-  if (hasError) { err.textContent = 'Completa los campos obligatorios (*)'; return; }
-
-  if (editingId === null && targetArr.find(c => c.id === id)) {
-    markError('f-id');
-    err.textContent = `Ya existe un ${entLabel} con ID ${id}`;
+  FORM_FIELDS.forEach(k => $(`f-${k}`).classList.remove('error'));
+  const bad = [];
+  if (!Number.isFinite(id)) bad.push('id');
+  if (!nombre) bad.push('nombre');
+  if (!localidad) bad.push('localidad');
+  if (!estado) bad.push('estado');
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) bad.push('lat');
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) bad.push('lng');
+  if (bad.length) {
+    bad.forEach(k => $(`f-${k}`).classList.add('error'));
+    err.textContent = 'Revise los campos obligatorios marcados.';
+    $(`f-${bad[0]}`).focus();
+    return;
+  }
+  if (editing.id === null && list.some(e => Number(e.id) === id)) {
+    $('f-id').classList.add('error');
+    err.textContent = `Ya existe un ${TYPE[type].label.toLowerCase()} con el ID ${id}.`;
     return;
   }
 
-  const localidadNombre = LOCALIDAD_NAMES[localidad] || '';
-
-  // Recoger links multimedia
-  const videos  = getLinksFromGroup('videos-group');
-  const fotos   = getLinksFromGroup('fotos-group');
-  const plano   = document.getElementById('f-plano').value.trim()   || null;
-  const ficha   = document.getElementById('f-ficha').value.trim()   || null;
-  const informe = document.getElementById('f-informe').value.trim() || null;
-
-  const canalData = {
-    id,
-    nombre,
-    cuenca:          document.getElementById('f-cuenca').value.trim()        || '—',
-    localidad,
-    localidadNombre,
-    barrio:          document.getElementById('f-barrio').value.trim()        || '—',
-    longitud:        document.getElementById('f-longitud').value.trim()      || '—',
-    inicio:          document.getElementById('f-inicio').value.trim()        || '—',
-    final:           document.getElementById('f-final').value.trim()         || '—',
-    seccion:         document.getElementById('f-seccion').value              || '—',
-    revestimiento:   document.getElementById('f-revestimiento').value        || '—',
-    disenios:        document.getElementById('f-disenios').value             || 'No',
-    riesgo:          document.getElementById('f-riesgo').value               || '—',
+  const existing = editing.id !== null ? list.find(e => e.id === editing.id) : null;
+  const data = {
+    id: existing ? existing.id : id,
+    nombre, localidad,
+    localidadNombre: LOCALIDAD_NAMES[localidad] || '',
+    cuenca:        val('cuenca') || '—',
+    barrio:        val('barrio') || '—',
+    longitud:      val('longitud') || '—',
+    inicio:        val('inicio') || '—',
+    final:         val('final') || '—',
+    seccion:       val('seccion') || '—',
+    revestimiento: val('revestimiento') || '—',
+    disenios:      val('disenios') || 'No',
+    riesgo:        val('riesgo') || '—',
     estado,
-    etapa:           document.getElementById('f-etapa').value                || 'Diagnóstico',
-    beneficiarios:   parseInt(document.getElementById('f-beneficiarios').value) || 0,
+    etapa:         val('etapa') || 'Diagnóstico',
+    beneficiarios: parseInt(val('beneficiarios'), 10) || 0,
     lat, lng,
-    trazado: null,
-    color:   null,
-    videos,
-    plano,
-    ficha,
-    informe,
-    fotos,
+    trazado:     existing?.trazado || null,
+    color:       existing?.color || null,
+    comentarios: existing?.comentarios || [],
+    videos:  getLinks('videos-group'),
+    fotos:   getLinks('fotos-group'),
+    plano:   val('plano') || null,
+    ficha:   val('ficha') || null,
+    informe: val('informe') || null
   };
 
-  if (editingId !== null) {
-    const existing   = targetArr.find(c => c.id === editingId);
-    canalData.trazado    = existing?.trazado    || null;
-    canalData.color      = existing?.color      || null;
-    canalData.comentarios= existing?.comentarios|| [];
-    const idx        = targetArr.findIndex(c => c.id === editingId);
-    targetArr[idx]   = canalData;
-    showToast(`${entLabel === 'canal' ? 'Canal' : entLabel} ${nombre} actualizado`, 'success');
-  } else {
-    canalData.comentarios = [];
-    targetArr.push(canalData);
-    showToast(`${entLabel === 'canal' ? 'Canal' : entLabel} ${nombre} añadido`, 'success');
-  }
+  const btn = $('modal-save');
+  btn.disabled = true;
+  const ok = await saveEntity(type, data);
+  btn.disabled = false;
+  if (!ok) { err.textContent = 'No se pudo guardar en la base de datos.'; return; }
 
-  const wasEditingId = editingId;
+  let entity = data;
+  if (existing) { Object.assign(existing, data); entity = existing; }
+  else list.push(data);
 
-  if (esBc) {
-    await saveBoxculvert(canalData);
-    closeModal();
-    renderBoxculverts();
-  } else {
-    await saveCanal(canalData);
-    closeModal();
-    applyFilters();
-  }
-
-  if (wasEditingId !== null && activeCanal?.id === wasEditingId && activeEntityType === type) {
-    activeCanal = canalData;
-    populatePanel(canalData, type);
-  }
-}
-
-function markError(id) {
-  document.getElementById(id)?.classList.add('error');
-}
-
-/* ─────────────────────────────────────────────────────────────
-   COMENTARIOS DEL CANAL ("Saber más sobre el canal")
-   ───────────────────────────────────────────────────────────── */
-let comentariosCanalId = null;
-
-function initComentarios() {
-  document.getElementById('p-btn-comentarios').addEventListener('click', () => {
-    if (activeCanal) openComentariosModal(activeCanal, activeEntityType);
-  });
-  document.getElementById('comentarios-close').addEventListener('click', closeComentariosModal);
-  document.getElementById('comentarios-cerrar').addEventListener('click', closeComentariosModal);
-  document.getElementById('comentarios-overlay').addEventListener('click', (e) => {
-    if (e.target === document.getElementById('comentarios-overlay')) closeComentariosModal();
-  });
-  document.getElementById('btn-add-comentario').addEventListener('click', addComentario);
-}
-
-let comentariosEntityType = 'canal';
-
-function openComentariosModal(canal, type = 'canal') {
-  comentariosCanalId   = canal.id;
-  comentariosEntityType= type;
-  document.getElementById('comentarios-title').textContent = `Comentarios — ${canal.nombre}`;
-  document.getElementById('comentario-texto').value  = '';
-  document.getElementById('comentario-error').textContent = '';
-  renderComentarios(canal);
-  document.getElementById('comentarios-overlay').classList.add('open');
-}
-
-function closeComentariosModal() {
-  document.getElementById('comentarios-overlay').classList.remove('open');
-  comentariosCanalId = null;
-}
-
-function renderComentarios(canal) {
-  const list  = document.getElementById('comentarios-list');
-  const empty = document.getElementById('comentarios-empty');
-  const addBox= document.getElementById('comentarios-add');
-
-  const comentarios = Array.isArray(canal.comentarios) ? canal.comentarios : [];
-
-  if (comentarios.length === 0) {
-    list.innerHTML = '';
-    list.appendChild(empty);
-    empty.style.display = 'block';
-  } else {
-    empty.style.display = 'none';
-    // Mostrar los más recientes primero
-    const ordenados = [...comentarios].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
-    list.innerHTML = ordenados.map(c => `
-      <div class="comentario-item">
-        <div class="comentario-item__meta">
-          <span class="comentario-item__autor">👷 ${escapeHtml(c.autor || 'Ingeniero')}</span>
-          <span class="comentario-item__fecha">${formatFechaComentario(c.fecha)}</span>
-        </div>
-        <div class="comentario-item__texto">${escapeHtml(c.texto || '')}</div>
-      </div>
-    `).join('');
-  }
-
-  // Solo el administrador (ingeniero) puede agregar comentarios nuevos
-  if (addBox) addBox.style.display = isAdmin ? 'block' : 'none';
-}
-
-async function addComentario() {
-  if (!isAdmin || comentariosCanalId === null) return;
-
-  const textarea = document.getElementById('comentario-texto');
-  const errorEl   = document.getElementById('comentario-error');
-  const texto     = textarea.value.trim();
-  errorEl.textContent = '';
-
-  if (!texto) {
-    errorEl.textContent = 'Escribe un comentario antes de agregarlo.';
-    return;
-  }
-
-  const esBc      = comentariosEntityType === 'boxculvert';
-  const targetArr = esBc ? boxculverts : canales;
-  const idx       = targetArr.findIndex(c => c.id === comentariosCanalId);
-  if (idx === -1) return;
-
-  const nuevoComentario = {
-    texto,
-    autor: ADMIN_CREDENTIALS.user,
-    fecha: new Date().toISOString(),
-  };
-
-  targetArr[idx].comentarios = Array.isArray(targetArr[idx].comentarios) ? targetArr[idx].comentarios : [];
-  targetArr[idx].comentarios.push(nuevoComentario);
-
-  if (activeCanal?.id === comentariosCanalId && activeEntityType === comentariosEntityType) {
-    activeCanal.comentarios = targetArr[idx].comentarios;
-  }
-
-  if (esBc) await saveBoxculvert(targetArr[idx]);
-  else      await saveCanal(targetArr[idx]);
-
-  textarea.value = '';
-  renderComentarios(targetArr[idx]);
-  if (activeCanal?.id === comentariosCanalId && activeEntityType === comentariosEntityType) {
-    populatePanel(activeCanal, comentariosEntityType);
-  }
-  showToast('Comentario agregado', 'success');
-}
-
-function formatFechaComentario(iso) {
-  if (!iso) return '—';
-  try {
-    const d = new Date(iso);
-    return d.toLocaleString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  } catch { return iso; }
-}
-
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
-
-function openConfirmDelete(canal, type = 'canal') {
-  if (!isAdmin) return;
-  const esBc = type === 'boxculvert';
-  document.getElementById('confirm-text').textContent =
-    `¿Eliminar "${canal.nombre}" (${esBc ? 'Box Culvert' : 'Canal'} #${canal.id})? Esta acción no se puede deshacer.`;
-
-  const btn    = document.getElementById('confirm-ok');
-  const newBtn = btn.cloneNode(true);
-  btn.parentNode.replaceChild(newBtn, btn);
-
-  newBtn.addEventListener('click', () => {
-    if (esBc) deleteBoxculvert(canal.id);
-    else      deleteCanal(canal.id);
-    document.getElementById('confirm-overlay').classList.remove('open');
-  });
-
-  document.getElementById('confirm-overlay').classList.add('open');
-}
-
-async function deleteCanal(id) {
-  if (!isAdmin) return;
-  const canal = canales.find(c => c.id === id);
-  canales     = canales.filter(c => c.id !== id);
-  await removeCanal(id);
-  closePanel();
-  activeMarker = null;
-  activeCanal  = null;
-  activeEntityType = 'canal';
+  closeModal();
   applyFilters();
-  showToast(`Canal ${canal?.nombre} eliminado`, 'info');
+  showToast(`${TYPE[type].label} ${existing ? 'actualizado' : 'creado'}: ${nombre}`, 'success');
+  if (filteredCanales.includes(entity) || filteredBoxculverts.includes(entity)) selectEntity(type, entity, !existing);
 }
 
-async function deleteBoxculvert(id) {
+function openConfirmDelete(type, entity) {
   if (!isAdmin) return;
-  const bc    = boxculverts.find(c => c.id === id);
-  boxculverts = boxculverts.filter(c => c.id !== id);
-  await removeBoxculvertFB(id);
-  closePanel();
-  activeMarker = null;
-  activeCanal  = null;
-  activeEntityType = 'canal';
-  renderBoxculverts();
-  showToast(`Box Culvert ${bc?.nombre} eliminado`, 'info');
+  $('confirm-title').textContent = `Eliminar ${TYPE[type].label.toLowerCase()}`;
+  $('confirm-text').textContent = `Se eliminará «${entity.nombre}» (${TYPE[type].label} ${entity.id}) junto con sus enlaces y notas. Esta acción no se puede deshacer.`;
+
+  const old = $('confirm-ok');
+  const btn = old.cloneNode(true);
+  old.replaceWith(btn);
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    const ok = await removeEntity(type, entity.id);
+    btn.disabled = false;
+    $('confirm-overlay').classList.remove('open');
+    if (!ok) return;
+    const list = collection(type);
+    const idx = list.indexOf(entity);
+    if (idx !== -1) list.splice(idx, 1);
+    clearSelection();
+    applyFilters();
+    showToast(`${TYPE[type].label} eliminado: ${entity.nombre}`);
+  });
+
+  $('confirm-overlay').classList.add('open');
+  btn.focus();
 }
 
-/* ─────────────────────────────────────────────────────────────
-   PICK POINT MODE
-   ───────────────────────────────────────────────────────────── */
-function startPickPointMode(type = 'canal') {
-  if (!isAdmin) return;
-  pickPointMode = true;
-  pickPointType = type;
-  const esBc = type === 'boxculvert';
+/* ── Ubicar un elemento nuevo ─────────────────────────────── */
+function startPickPoint(type) {
+  cancelDraw(false);
+  pickType = type;
   document.body.classList.add('pick-point-mode');
-  showToast(esBc ? '📍 Haz clic en el mapa para ubicar el nuevo Box Culvert' : '📍 Haz clic en el mapa para ubicar el nuevo canal', 'info');
+  $('pick-banner-text').textContent = `Haga clic en el mapa para ubicar el nuevo ${TYPE[type].label.toLowerCase()}`;
+  $('pick-banner').hidden = false;
+  clearSelection();
+}
 
-  let banner = document.getElementById('pick-point-banner');
-  if (!banner) {
-    banner = document.createElement('div');
-    banner.id = 'pick-point-banner';
-    banner.style.cssText = `
-      position:fixed; bottom:24px; left:50%; transform:translateX(-50%);
-      background:#1a2035; color:#e2e8f0; border:1px solid #4d9fff;
-      border-radius:10px; padding:12px 20px; font-size:13px;
-      z-index:9999; display:flex; align-items:center; gap:10px;
-      box-shadow:0 4px 20px rgba(0,0,0,0.5);
-    `;
-    document.body.appendChild(banner);
-  }
-  banner.innerHTML = `
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4d9fff" stroke-width="2">
-      <circle cx="12" cy="10" r="3"/><path d="M12 2a8 8 0 0 0-8 8c0 5.4 7 12 8 12s8-6.6 8-12a8 8 0 0 0-8-8z"/>
-    </svg>
-    <span>${esBc ? 'Haz clic en el mapa para ubicar el nuevo Box Culvert' : 'Haz clic en el mapa para ubicar el nuevo canal'}</span>
-    <button onclick="cancelPickPointMode()" style="
-      background:transparent; border:1px solid #4d6380; color:#94a3b8;
-      border-radius:6px; padding:3px 10px; cursor:pointer; font-size:12px; margin-left:8px;
-    ">Cancelar</button>
-  `;
-  banner.style.display = 'flex';
+function cancelPickPoint(notify) {
+  if (!pickType) return;
+  pickType = null;
+  document.body.classList.remove('pick-point-mode');
+  $('pick-banner').hidden = true;
+  if (notify) showToast('Ubicación cancelada');
 }
 
 function finishPickPoint(latlng) {
-  if (!pickPointMode) return;
-  pickPointMode = false;
-  document.body.classList.remove('pick-point-mode');
-  const banner = document.getElementById('pick-point-banner');
-  if (banner) banner.style.display = 'none';
-  openModal(null, latlng.lat, latlng.lng, pickPointType);
+  const type = pickType;
+  cancelPickPoint(false);
+  openModal(null, type, latlng.lat, latlng.lng);
 }
 
-window.cancelPickPointMode = function () {
-  pickPointMode = false;
-  document.body.classList.remove('pick-point-mode');
-  const banner = document.getElementById('pick-point-banner');
-  if (banner) banner.style.display = 'none';
-  showToast('Selección de punto cancelada', 'info');
-};
-
-/* ─────────────────────────────────────────────────────────────
-   DRAW MODE
-   ───────────────────────────────────────────────────────────── */
+/* ── Dibujo de trazados ───────────────────────────────────── */
 function initDrawTools() {
-  document.getElementById('draw-undo').addEventListener('click', undoDrawPoint);
-  document.getElementById('draw-cancel').addEventListener('click', cancelDrawMode);
-  document.getElementById('draw-save').addEventListener('click', saveDrawTrazado);
+  $('draw-undo').addEventListener('click', () => { draw.points.pop(); refreshDrawLayer(); });
+  $('draw-cancel').addEventListener('click', () => cancelDraw(true));
+  $('draw-save').addEventListener('click', saveDraw);
 }
 
 function startDrawMode(canal) {
-  if (!isAdmin) { showToast('🔒 Modo solo lectura. Active el modo admin para continuar.', 'warn'); return; }
-  drawCanal  = canal;
-  drawPoints = canal.trazado ? [...canal.trazado] : [];
-  drawMode   = true;
-
+  cancelPickPoint(false);
+  draw.on = true;
+  draw.canal = canal;
+  draw.points = Array.isArray(canal.trazado) ? canal.trazado.map(p => [...p]) : [];
+  map.doubleClickZoom.disable();
   document.body.classList.add('draw-mode');
-  document.getElementById('draw-canal-name').textContent = canal.nombre;
-  document.getElementById('draw-toolbar').classList.add('visible');
-
-  if (drawPoints.length > 0) {
-    refreshDrawLayer();
-    document.getElementById('draw-instructions').textContent =
-      'Canal tiene trazado existente. Puedes seguir añadiendo puntos o guardar.';
-  }
-
-  updateDrawUI();
+  $('draw-canal-name').textContent = canal.nombre;
+  $('draw-toolbar').classList.add('visible');
   closePanel();
-  showToast('Modo dibujo activo — clic en el mapa para marcar puntos', 'info');
+  refreshDrawLayer();
 }
 
 function addDrawPoint(latlng) {
-  drawPoints.push([latlng.lat, latlng.lng]);
+  draw.points.push([parseFloat(latlng.lat.toFixed(7)), parseFloat(latlng.lng.toFixed(7))]);
   refreshDrawLayer();
-  updateDrawUI();
-}
-
-function undoDrawPoint() {
-  if (drawPoints.length === 0) return;
-  drawPoints.pop();
-  refreshDrawLayer();
-  updateDrawUI();
 }
 
 function refreshDrawLayer() {
-  if (drawPolyline) { map.removeLayer(drawPolyline); drawPolyline = null; }
-  drawMarkers.forEach(m => map.removeLayer(m));
-  drawMarkers = [];
+  if (draw.line) { map.removeLayer(draw.line); draw.line = null; }
+  draw.vertices.forEach(v => map.removeLayer(v));
+  draw.vertices = [];
 
-  if (drawPoints.length === 0) return;
+  const n = draw.points.length;
+  $('draw-pts').textContent = `${n} vértice${n === 1 ? '' : 's'}`;
+  $('draw-save').disabled = n < 2;
+  $('draw-undo').disabled = n === 0;
+  $('draw-instructions').textContent =
+    n === 0 ? 'Haga clic en el mapa para agregar vértices. Doble clic para terminar.' :
+    n === 1 ? 'Agregue al menos un vértice más.' :
+              `${lineLengthText(draw.points)}. Siga agregando vértices o guarde el trazado.`;
 
-  const color = drawCanal.color || getEstadoColor(drawCanal.estado);
-
-  if (drawPoints.length >= 2) {
-    drawPolyline = L.polyline(drawPoints, {
-      color, weight: 4, opacity: 0.8, dashArray: '8 6', lineCap: 'round'
-    }).addTo(map);
+  if (!draw.canal || !n) return;
+  const color = entityColor(draw.canal);
+  if (n >= 2) {
+    draw.line = L.polyline(draw.points, { color, weight: 4, opacity: 0.9, dashArray: '6 6', interactive: false }).addTo(map);
   }
-
-  drawPoints.forEach((pt, i) => {
-    const isFirst = i === 0;
-    const isLast  = i === drawPoints.length - 1;
-    const marker  = L.circleMarker(pt, {
-      radius: (isFirst || isLast) ? 9 : 6,
-      color,
-      fillColor: isFirst ? '#00c9a7' : (isLast ? color : '#ffffff'),
-      fillOpacity: (isFirst || isLast) ? 1 : 0.7,
-      weight: 2
-    }).addTo(map);
-    drawMarkers.push(marker);
+  draw.points.forEach((p, i) => {
+    const end = i === 0 || i === n - 1;
+    draw.vertices.push(L.circleMarker(p, {
+      radius: end ? 6 : 4, color, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false
+    }).addTo(map));
   });
-}
-
-function updateDrawUI() {
-  const n = drawPoints.length;
-  document.getElementById('draw-pts').textContent   = `${n} punto${n !== 1 ? 's' : ''}`;
-  document.getElementById('draw-save').disabled     = n < 2;
-
-  if (n === 0) {
-    document.getElementById('draw-instructions').textContent =
-      'Haz clic en el mapa para marcar puntos del canal. Doble clic para finalizar.';
-  } else if (n === 1) {
-    document.getElementById('draw-instructions').textContent = 'Añade al menos un punto más para crear el trazado.';
-  } else {
-    document.getElementById('draw-instructions').textContent = `Trazado de ${n} puntos. Continúa añadiendo o guarda.`;
-  }
 }
 
 function finishDraw() {
-  if (drawPoints.length >= 2) saveDrawTrazado();
+  // El doble clic deja dos clics en el mismo sitio: se quitan vértices repetidos seguidos.
+  draw.points = draw.points.filter((p, i, arr) =>
+    i === 0 || Math.abs(p[0] - arr[i - 1][0]) > 1e-6 || Math.abs(p[1] - arr[i - 1][1]) > 1e-6);
+  refreshDrawLayer();
+  if (draw.points.length >= 2) saveDraw();
 }
 
-async function saveDrawTrazado() {
-  if (!drawCanal || drawPoints.length < 2) return;
-
-  const idx = canales.findIndex(c => c.id === drawCanal.id);
-  if (idx !== -1) {
-    canales[idx].trazado = [...drawPoints];
-    await saveCanal(canales[idx]);
-    showToast(`Trazado de ${drawCanal.nombre} guardado (${drawPoints.length} pts)`, 'success');
+async function saveDraw() {
+  if (!draw.canal || draw.points.length < 2) return;
+  const canal = draw.canal;
+  const prev = canal.trazado;
+  canal.trazado = draw.points.map(p => [...p]);
+  if (await saveEntity('canal', canal)) {
+    showToast(`Trazado guardado: ${canal.nombre} (${canal.trazado.length} vértices)`, 'success');
+    cancelDraw(false);
+    applyFilters();
+    if (filteredCanales.includes(canal)) selectEntity('canal', canal, false);
+  } else {
+    canal.trazado = prev;
   }
-
-  cleanupDrawMode();
-  applyFilters();
 }
 
-function cancelDrawMode() { cleanupDrawMode(); showToast('Dibujo cancelado', 'info'); }
-
-function cleanupDrawMode() {
-  drawMode  = false;
-  drawCanal = null;
+function cancelDraw(notify) {
+  if (!draw.on) return;
+  draw.on = false;
+  draw.canal = null;
+  draw.points = [];
+  refreshDrawLayer();
+  map.doubleClickZoom.enable();
   document.body.classList.remove('draw-mode');
-  document.getElementById('draw-toolbar').classList.remove('visible');
-  if (drawPolyline) { map.removeLayer(drawPolyline); drawPolyline = null; }
-  drawMarkers.forEach(m => map.removeLayer(m));
-  drawMarkers = [];
-  drawPoints  = [];
-  updateDrawUI();
+  $('draw-toolbar').classList.remove('visible');
+  if (notify) showToast('Dibujo cancelado');
 }
 
-/* ─────────────────────────────────────────────────────────────
-   LEYENDA
-   ───────────────────────────────────────────────────────────── */
-function initLegend() {
-  const legend = L.control({ position: 'bottomleft' });
-  legend.onAdd = () => {
-    const div = L.DomUtil.create('div', 'map-legend');
-    div.innerHTML = `
-      <div class="legend-title">Estado del canal</div>
-      <div class="legend-item"><span class="legend-dot" style="background:#22c55e;box-shadow:0 0 4px #22c55e"></span><span class="legend-label">Bueno</span></div>
-      <div class="legend-item"><span class="legend-dot" style="background:#f5a623;box-shadow:0 0 4px #f5a623"></span><span class="legend-label">Regular</span></div>
-      <div class="legend-item"><span class="legend-dot" style="background:#ef4444;box-shadow:0 0 4px #ef4444"></span><span class="legend-label">Deficiente</span></div>
-      <div class="legend-item"><span class="legend-dot" style="background:#dc2626;box-shadow:0 0 4px #dc2626"></span><span class="legend-label">Crítico</span></div>
-      <div style="border-top:1px solid rgba(255,255,255,0.07);margin-top:8px;padding-top:8px;">
-        <div class="legend-item"><span style="width:24px;height:3px;background:#4d9fff;display:inline-block;border-radius:2px;margin-right:7px"></span><span class="legend-label" style="font-size:10px">Trazado</span></div>
-      </div>
-    `;
-    return div;
-  };
-  legend.addTo(map);
-}
-
-/* ─────────────────────────────────────────────────────────────
-   ESTADÍSTICAS
-   ───────────────────────────────────────────────────────────── */
-function updateStats(allData, visibleData) {
-  document.getElementById('stat-total').textContent   = allData.length;
-  document.getElementById('stat-visible').textContent = visibleData.length;
-  document.getElementById('stat-lineas').textContent  = allData.filter(c => c.trazado && c.trazado.length >= 2).length;
-
-  let totalM = 0;
-  allData.forEach(c => {
-    const m = parseFloat((c.longitud || '').replace(/[^\d.]/g, ''));
-    if (!isNaN(m)) totalM += m;
-  });
-  document.getElementById('stat-km').textContent = `${(totalM / 1000).toFixed(1)} km`;
-}
-
-/* ─────────────────────────────────────────────────────────────
-   TOAST
-   ───────────────────────────────────────────────────────────── */
-let toastTimer = null;
-
-function showToast(msg, type = 'info') {
-  const el   = document.getElementById('toast');
-  el.textContent = msg;
-  el.className   = `toast ${type} show`;
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer     = setTimeout(() => { el.classList.remove('show'); }, 3000);
-}
-
-/* ─────────────────────────────────────────────────────────────
-   HELPERS
-   ───────────────────────────────────────────────────────────── */
-function getEstadoClass(estado) {
-  const m = { 'Bueno': 'estado-bueno', 'Regular': 'estado-regular', 'Deficiente': 'estado-deficiente', 'Crítico': 'estado-critico' };
-  return m[estado] || 'estado-regular';
-}
-
-function getEstadoColor(estado) {
-  const m = { 'Bueno': '#22c55e', 'Regular': '#f5a623', 'Deficiente': '#ef4444', 'Crítico': '#dc2626' };
-  return m[estado] || '#4d9fff';
-}
-
-/* ─────────────────────────────────────────────────────────────
-   ADMIN MODE + LOGIN
-   ───────────────────────────────────────────────────────────── */
-function initAdminToggle() {
-  document.getElementById('btn-readonly').addEventListener('click', () => {
+/* ── Acceso de administrador ──────────────────────────────── */
+function initAdmin() {
+  $('btn-readonly').addEventListener('click', () => {
     if (isAdmin) {
       isAdmin = false;
+      cancelDraw(false);
+      cancelPickPoint(false);
       applyAdminState();
-      showToast('🔒 Modo solo lectura activado', 'info');
+      showToast('Edición desactivada');
     } else {
-      openLoginModal();
+      openLogin();
     }
   });
+
+  $('login-submit').addEventListener('click', handleLogin);
+  $('login-close').addEventListener('click', closeLogin);
+  $('login-cancel').addEventListener('click', closeLogin);
+  $('login-overlay').addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) closeLogin(); });
+  ['login-user', 'login-pass'].forEach(id => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLogin(); }));
 }
 
-function initLoginModal() {
-  document.getElementById('login-submit').addEventListener('click', handleLogin);
-  document.getElementById('login-close').addEventListener('click', closeLoginModal);
-  document.getElementById('login-cancel').addEventListener('click', closeLoginModal);
-  document.getElementById('login-overlay').addEventListener('click', (e) => {
-    if (e.target === document.getElementById('login-overlay')) closeLoginModal();
-  });
-  document.getElementById('login-pass').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') handleLogin();
-  });
+function openLogin() {
+  $('login-user').value = '';
+  $('login-pass').value = '';
+  $('login-error').textContent = '';
+  $('login-overlay').classList.add('open');
+  setTimeout(() => $('login-user').focus(), 30);
 }
-
-function openLoginModal() {
-  document.getElementById('login-user').value   = '';
-  document.getElementById('login-pass').value   = '';
-  document.getElementById('login-error').textContent = '';
-  document.getElementById('login-overlay').classList.add('open');
-  document.getElementById('login-user').focus();
-}
-
-function closeLoginModal() {
-  document.getElementById('login-overlay').classList.remove('open');
-}
+function closeLogin() { $('login-overlay').classList.remove('open'); }
 
 function handleLogin() {
-  const user    = document.getElementById('login-user').value.trim();
-  const pass    = document.getElementById('login-pass').value.trim();
-  const errorEl = document.getElementById('login-error');
-
+  const user = $('login-user').value.trim();
+  const pass = $('login-pass').value.trim();
   if (user === ADMIN_CREDENTIALS.user && pass === ADMIN_CREDENTIALS.pass) {
     isAdmin = true;
     applyAdminState();
-    closeLoginModal();
-    showToast('✓ Modo administrador activado — edición habilitada', 'success');
+    closeLogin();
+    showToast('Edición activada', 'success');
   } else {
-    errorEl.textContent = 'Credenciales incorrectas';
+    $('login-error').textContent = 'Usuario o contraseña incorrectos.';
+    $('login-pass').select();
   }
 }
 
 function applyAdminState() {
-  const btn    = document.getElementById('btn-readonly');
-  const addBtn = document.getElementById('btn-add-canal');
-  const addBcBtn = document.getElementById('btn-add-boxculvert');
+  document.body.classList.toggle('admin-mode', isAdmin);
+  document.body.classList.toggle('readonly', !isAdmin);
+  $('btn-readonly-lbl').textContent = isAdmin ? 'Edición activa' : 'Solo lectura';
+  $('btn-readonly-ico').setAttribute('href', isAdmin ? '#i-unlock' : '#i-lock');
+  $('btn-readonly').title = isAdmin ? 'Salir del modo edición' : 'Ingresar para editar';
+  $('btn-add-canal').disabled = !isAdmin;
+  $('btn-add-boxculvert').disabled = !isAdmin;
 
-  if (isAdmin) {
-    document.body.classList.add('admin-mode');
-    document.body.classList.remove('readonly');
-    btn.classList.add('active-admin');
-    btn.title   = 'Modo admin activo — clic para desactivar';
-    btn.innerHTML = `
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
-        <circle cx="9" cy="7" r="4"/>
-        <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
-        <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
-      </svg>
-      Modo admin activo`;
-    addBtn.disabled = false;
-    if (addBcBtn) addBcBtn.disabled = false;
-  } else {
-    document.body.classList.remove('admin-mode');
-    document.body.classList.add('readonly');
-    btn.classList.remove('active-admin');
-    btn.title   = 'Modo solo lectura — clic para activar edición';
-    btn.innerHTML = `
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-        <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-      </svg>
-      Solo lectura`;
-    addBtn.disabled = true;
-    if (addBcBtn) addBcBtn.disabled = true;
-  }
-
-  markersLayer.eachLayer(m => {
-    if (m.dragging) { isAdmin ? m.dragging.enable() : m.dragging.disable(); }
-  });
-  if (bcMarkersLayer) {
-    bcMarkersLayer.eachLayer(m => {
-      if (m.dragging) { isAdmin ? m.dragging.enable() : m.dragging.disable(); }
-    });
-  }
-
-  if (activeCanal) updatePanelButtons();
+  // Los marcadores se reconstruyen para activar o desactivar el arrastre.
+  if (map) render();
+  if (active) populatePanel(active.type, active.entity);
 }
 
-/* ─────────────────────────────────────────────────────────────
-   LIGHTBOX VIEWER
-   ───────────────────────────────────────────────────────────── */
-let galleryData  = null;
-let galleryIndex = 0;
+/* ── Notas técnicas ───────────────────────────────────────── */
+let notesTarget = null;   // { type, entity }
 
-window.openLightbox = function openLightbox(type, src, title) {
-  const overlay = document.getElementById('lightbox-overlay');
-  const body    = document.getElementById('lightbox-body');
-  const titleEl = document.getElementById('lightbox-title');
+function initComentarios() {
+  $('p-btn-comentarios').addEventListener('click', () => { if (active) openNotes(active.type, active.entity); });
+  $('comentarios-close').addEventListener('click', closeNotes);
+  $('comentarios-cerrar').addEventListener('click', closeNotes);
+  $('comentarios-overlay').addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) closeNotes(); });
+  $('btn-add-comentario').addEventListener('click', addNote);
+}
 
-  titleEl.textContent = title || 'Vista previa';
-  body.innerHTML      = '';
-  galleryData         = null;
+function openNotes(type, entity) {
+  notesTarget = { type, entity };
+  $('comentarios-title').textContent = `Notas técnicas · ${entity.nombre}`;
+  $('comentario-texto').value = '';
+  $('comentario-error').textContent = '';
+  renderNotes();
+  $('comentarios-overlay').classList.add('open');
+}
 
-  /* ── DETECCIÓN AUTOMÁTICA DE TIPO DE ENLACE ─────────────────────
-     Se ejecuta ANTES de los bloques if/else existentes.
-     Redirige o transforma el src según el origen del enlace.
-  ──────────────────────────────────────────────────────────────── */
+function closeNotes() {
+  $('comentarios-overlay').classList.remove('open');
+  notesTarget = null;
+}
 
-  // 1. SharePoint / OneDrive — no soportan iframe: abrir en nueva pestaña
-  //    Razón: estos servicios envían X-Frame-Options: DENY, lo que provoca
-  //    el error "La página ha rechazado la conexión" dentro del iframe.
-  if (/sharepoint\.com|my\.sharepoint\.com|onedrive\.live\.com/i.test(src)) {
-    window.open(src, '_blank', 'noopener,noreferrer');
-    return; // No abrir el lightbox; la pestaña nueva es suficiente
+function renderNotes() {
+  const list = $('comentarios-list');
+  const notes = Array.isArray(notesTarget?.entity.comentarios) ? notesTarget.entity.comentarios : [];
+  if (!notes.length) {
+    list.innerHTML = '<div class="notes__empty">Todavía no hay notas para este elemento.</div>';
+  } else {
+    list.innerHTML = [...notes]
+      .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
+      .map(n => `<article class="note">
+          <div class="note__meta"><strong>${escapeHtml(n.autor || 'Ingeniería')}</strong><span>${escapeHtml(formatFecha(n.fecha))}</span></div>
+          <div class="note__text">${escapeHtml(n.texto || '')}</div>
+        </article>`).join('');
   }
+  $('comentarios-add').hidden = !isAdmin;
+}
 
-  // 2. Google Drive — convertir /view a /preview para permitir iframe embedding
-  //    Razón: Google Drive bloquea /view dentro de iframes pero permite /preview.
-  //    Solo se transforma si el enlace no tiene ya /preview.
-  if (/drive\.google\.com\/file\/d\//i.test(src)) {
-    if (!/\/preview/.test(src)) {
-      // Extraer el ID del archivo y construir la URL de preview limpia
-      const driveId = src.match(/\/file\/d\/([^/?]+)/)?.[1];
-      if (driveId) {
-        src = `https://drive.google.com/file/d/${driveId}/preview`;
-      }
-    }
-    // Mostrar en iframe dentro del lightbox existente
-    body.innerHTML = `
-      <iframe
-        src="${src}"
-        frameborder="0"
-        allowfullscreen
-        style="width:100%;height:calc(88vh - 90px);border-radius:6px;border:none;"
-      ></iframe>
-      <div style="padding:8px;text-align:right">
-        <a href="${src.replace('/preview', '/view')}" target="_blank" rel="noopener"
-           style="font-size:11px;color:#4d9fff;text-decoration:none;">↗ Abrir en Google Drive</a>
-      </div>`;
-    overlay.classList.add('open');
+async function addNote() {
+  if (!isAdmin || !notesTarget) return;
+  const texto = $('comentario-texto').value.trim();
+  $('comentario-error').textContent = '';
+  if (!texto) { $('comentario-error').textContent = 'Escriba la nota antes de agregarla.'; return; }
+
+  const { type, entity } = notesTarget;
+  entity.comentarios = Array.isArray(entity.comentarios) ? entity.comentarios : [];
+  entity.comentarios.push({ texto, autor: ADMIN_CREDENTIALS.user, fecha: new Date().toISOString() });
+
+  const btn = $('btn-add-comentario');
+  btn.disabled = true;
+  const ok = await saveEntity(type, entity);
+  btn.disabled = false;
+  if (!ok) { entity.comentarios.pop(); return; }
+
+  $('comentario-texto').value = '';
+  renderNotes();
+  if (active && active.entity === entity) populatePanel(type, entity);
+  showToast('Nota agregada', 'success');
+}
+
+/* ── Visor de documentos y fotos ─────────────────────────── */
+let gallery = null;   // { fotos, index, title }
+
+function frame(url) {
+  return `<iframe class="lightbox__frame" src="${escapeHtml(url)}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+}
+
+function openViewer(kind, src, title) {
+  src = safeUrl(src);
+  if (!src) { showToast('El enlace no es válido.', 'warn'); return; }
+
+  // SharePoint / OneDrive no permiten mostrarse dentro de otra página.
+  if (/sharepoint\.com|onedrive\.live\.com|1drv\.ms/i.test(src)) {
+    window.open(src, '_blank', 'noopener');
     return;
   }
 
-  /* ── FIN DETECCIÓN — continúa lógica original intacta ────────── */
+  gallery = null;
+  $('lightbox-title').textContent = title || 'Vista previa';
+  $('lightbox-open').href = src;
+  $('lightbox-open').hidden = false;
 
-  if (type === 'pdf') {
-    // Intentar embed; si falla (CORS), abrir en nueva pestaña con botón
-    body.innerHTML = `
-      <embed src="${src}" type="application/pdf" class="lightbox-pdf" onerror="this.outerHTML='<div style=padding:20px;text-align:center;color:#8899aa><p style=margin-bottom:12px>No se puede previsualizar este PDF aquí.</p><a href=\\'${src}\\' target=\\'_blank\\' rel=\\'noopener\\' style=color:#4d9fff>Abrir en nueva pestaña →</a></div>'" />
-      <div style="padding:8px;text-align:right">
-        <a href="${src}" target="_blank" rel="noopener" style="font-size:11px;color:#4d9fff;text-decoration:none;">↗ Abrir en nueva pestaña</a>
-      </div>`;
-  } else if (type === 'video') {
-    // Detectar YouTube/Vimeo → iframe; de lo contrario <video>
-    if (/youtube\.com|youtu\.be/i.test(src)) {
-      const yid = src.match(/(?:v=|youtu\.be\/)([^&?/]+)/)?.[1] || '';
-      body.innerHTML = `<iframe width="100%" height="480" src="https://www.youtube.com/embed/${yid}" frameborder="0" allowfullscreen class="lightbox-video" style="height:calc(88vh - 90px);border-radius:6px;"></iframe>`;
-    } else if (/vimeo\.com/i.test(src)) {
-      const vid = src.match(/vimeo\.com\/(\d+)/)?.[1] || '';
-      body.innerHTML = `<iframe width="100%" height="480" src="https://player.vimeo.com/video/${vid}" frameborder="0" allowfullscreen class="lightbox-video" style="height:calc(88vh - 90px);border-radius:6px;"></iframe>`;
-    } else {
-      body.innerHTML = `<video controls autoplay class="lightbox-video"><source src="${src}"></video>`;
-    }
-  } else if (type === 'image') {
-    body.innerHTML = `<img src="${src}" class="lightbox-image" alt="${title}" onerror="this.outerHTML='<div style=color:#8899aa;padding:20px>No se pudo cargar la imagen. Verifica que el link sea público.</div>'" />`;
-  }
+  const driveId = src.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([\w-]+)/i)?.[1];
+  const yt = src.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{6,})/i)?.[1];
+  const vimeo = src.match(/vimeo\.com\/(?:video\/)?(\d+)/i)?.[1];
 
-  overlay.classList.add('open');
-};
+  let html;
+  if (driveId)                     html = frame(`https://drive.google.com/file/d/${driveId}/preview`);
+  else if (kind === 'video' && yt) html = frame(`https://www.youtube.com/embed/${yt}`);
+  else if (kind === 'video' && vimeo) html = frame(`https://player.vimeo.com/video/${vimeo}`);
+  else if (kind === 'video')       html = `<video class="lightbox__video" controls autoplay src="${escapeHtml(src)}"></video>`;
+  else                             html = frame(src);
 
-function openLightboxGallery(fotos, startIndex, canalNombre) {
-  galleryData  = fotos;
-  galleryIndex = startIndex;
-  showGallerySlide(canalNombre);
-  document.getElementById('lightbox-overlay').classList.add('open');
+  $('lightbox-body').innerHTML = html;
+  $('lightbox-overlay').classList.add('open');
 }
 
-function showGallerySlide(canalNombre) {
-  const body    = document.getElementById('lightbox-body');
-  const titleEl = document.getElementById('lightbox-title');
-  const total   = galleryData.length;
-  titleEl.textContent = `Fotos — ${canalNombre || ''} (${galleryIndex + 1} / ${total})`;
+function openGallery(fotos, index, title) {
+  gallery = { fotos, index, title };
+  showGallerySlide();
+  $('lightbox-overlay').classList.add('open');
+}
 
+function showGallerySlide() {
+  const { fotos, index, title } = gallery;
+  const total = fotos.length;
+  $('lightbox-title').textContent = `Fotografías · ${title}`;
+  $('lightbox-open').href = fotos[index];
+  $('lightbox-open').hidden = false;
+  const body = $('lightbox-body');
   body.innerHTML = `
-    <div class="lightbox-gallery">
-      ${total > 1 ? `<button class="lightbox-nav lightbox-nav--prev" id="lb-prev" title="Anterior">&#8592;</button>` : ''}
-      <img src="${galleryData[galleryIndex]}" class="lightbox-image" alt="foto ${galleryIndex + 1}"
-           onerror="this.style.opacity='0.3';this.alt='Link de imagen no válido'" />
-      ${total > 1 ? `<button class="lightbox-nav lightbox-nav--next" id="lb-next" title="Siguiente">&#8594;</button>` : ''}
-    </div>
-    ${total > 1 ? `<div class="lightbox-dots">${galleryData.map((_, i) =>
-      `<span class="lb-dot${i === galleryIndex ? ' active' : ''}" data-i="${i}"></span>`
-    ).join('')}</div>` : ''}
-  `;
-
-  body.querySelector('#lb-prev')?.addEventListener('click', () => {
-    galleryIndex = (galleryIndex - 1 + total) % total;
-    showGallerySlide(canalNombre);
+    <img class="lightbox__img" src="${escapeHtml(fotos[index])}" alt="Foto ${index + 1} de ${total}" />
+    ${total > 1 ? `
+      <button class="gallery__nav gallery__nav--prev" data-step="-1" aria-label="Anterior"><svg class="ico"><use href="#i-arrow-l"/></svg></button>
+      <button class="gallery__nav gallery__nav--next" data-step="1" aria-label="Siguiente"><svg class="ico"><use href="#i-arrow-r"/></svg></button>` : ''}
+    <div class="gallery__count">${index + 1} / ${total}</div>`;
+  body.querySelector('img').addEventListener('error', function () {
+    const msg = document.createElement('div');
+    msg.className = 'lightbox__msg';
+    msg.textContent = 'No se pudo cargar la imagen. Verifique que el enlace sea público.';
+    this.replaceWith(msg);
   });
-  body.querySelector('#lb-next')?.addEventListener('click', () => {
-    galleryIndex = (galleryIndex + 1) % total;
-    showGallerySlide(canalNombre);
-  });
-  body.querySelectorAll('.lb-dot').forEach(dot => {
-    dot.addEventListener('click', () => {
-      galleryIndex = parseInt(dot.dataset.i);
-      showGallerySlide(canalNombre);
-    });
-  });
+  body.querySelectorAll('.gallery__nav').forEach(b => b.addEventListener('click', () => stepGallery(Number(b.dataset.step))));
 }
 
-function closeLightbox() {
-  document.getElementById('lightbox-overlay').classList.remove('open');
-  document.getElementById('lightbox-body').innerHTML = '';
-  galleryData = null;
+function stepGallery(step) {
+  if (!gallery) return;
+  gallery.index = (gallery.index + step + gallery.fotos.length) % gallery.fotos.length;
+  showGallerySlide();
+}
+
+function closeViewer() {
+  $('lightbox-overlay').classList.remove('open');
+  $('lightbox-body').innerHTML = '';
+  gallery = null;
 }
 
 function initLightbox() {
-  document.getElementById('lightbox-close').addEventListener('click', closeLightbox);
-  document.getElementById('lightbox-overlay').addEventListener('click', (e) => {
-    if (e.target === document.getElementById('lightbox-overlay')) closeLightbox();
+  $('lightbox-close').addEventListener('click', closeViewer);
+  $('lightbox-overlay').addEventListener('mousedown', (e) => {
+    if (e.target === e.currentTarget || e.target.id === 'lightbox-body') closeViewer();
   });
+}
+
+/* ── Teclado y pantalla completa ─────────────────────────── */
+function initShortcuts() {
   document.addEventListener('keydown', (e) => {
-    const overlay = document.getElementById('lightbox-overlay');
-    if (!overlay.classList.contains('open')) return;
-    if (e.key === 'Escape') closeLightbox();
-    if (galleryData && e.key === 'ArrowLeft') {
-      galleryIndex = (galleryIndex - 1 + galleryData.length) % galleryData.length;
-      showGallerySlide('');
+    if ($('lightbox-overlay').classList.contains('open')) {
+      if (e.key === 'Escape') closeViewer();
+      if (gallery && e.key === 'ArrowLeft') stepGallery(-1);
+      if (gallery && e.key === 'ArrowRight') stepGallery(1);
+      return;
     }
-    if (galleryData && e.key === 'ArrowRight') {
-      galleryIndex = (galleryIndex + 1) % galleryData.length;
-      showGallerySlide('');
+
+    if (e.key === 'Escape') {
+      const openOverlay = document.querySelector('.modal-overlay.open');
+      if (openOverlay) {
+        if (openOverlay.id === 'modal-overlay') closeModal();
+        else if (openOverlay.id === 'comentarios-overlay') closeNotes();
+        else openOverlay.classList.remove('open');
+        return;
+      }
+      if (draw.on) { cancelDraw(true); return; }
+      if (pickType) { cancelPickPoint(true); return; }
+      if (active) clearSelection();
+      return;
+    }
+
+    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tag = document.activeElement?.tagName || '';
+      if (/INPUT|TEXTAREA|SELECT/.test(tag) || document.querySelector('.modal-overlay.open')) return;
+      e.preventDefault();
+      $('canal-search').focus();
+      $('canal-search').select();
     }
   });
+
+  const fs = $('btn-fullscreen');
+  if (!document.documentElement.requestFullscreen) fs.hidden = true;
+  fs.addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  });
+  document.addEventListener('fullscreenchange', () => setTimeout(() => map.invalidateSize(), 100));
 }
 
-/* ─── ARRANCAR ─── */
-document.addEventListener('DOMContentLoaded', () => {
-  initApp();
-  initLightbox();
-});
-
-/* ─────────────────────────────────────────────────────────────
-   API EXPUESTA PARA search-dashboard.js
-   (Bloque agregado al final — NO modifica ninguna línea existente
-   ni altera la lógica original. Solo expone lectura/ayudas para
-   que el buscador externo pueda filtrar y enfocar canales.)
-   ───────────────────────────────────────────────────────────── */
-function focusCanalById(id) {
-  const canal = canales.find(c => c.id === id);
-  if (!canal) return;
-
-  let foundMarker = null;
-  markersLayer.eachLayer(m => { if (m._canal?.id === id) foundMarker = m; });
-
-  if (foundMarker) {
-    selectMarker(foundMarker, canal);
-  } else {
-    // El canal existe pero no está entre los marcadores visibles actualmente
-    map.panTo([canal.lat, canal.lng], { animate: true, duration: 0.5 });
-    populatePanel(canal);
-    openPanel();
-  }
-}
-
-window.__canalesAPI = {
-  getCanales:         () => canales,
-  getFilteredCanales: () => filteredCanales,
-  setFilteredCanales: (arr) => { filteredCanales = arr; },
-  renderAll,
-  focusCanalById,
-  onReady(cb) {
-    const check = setInterval(() => {
-      if (canales && canales.length) { clearInterval(check); cb(); }
-    }, 150);
-  }
-};
+/* ── Arranque ─────────────────────────────────────────────── */
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initApp);
+else initApp();
